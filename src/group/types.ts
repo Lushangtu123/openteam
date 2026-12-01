@@ -623,6 +623,10 @@ export interface GroupRole {
   // 群资料库 passages a web member's site conversation holds, and those its last prompt carried.
   librarySent?: string[]
   libraryPending?: { messageId: string; keys: string[] }
+  // The team's execution handbook its site conversation holds, and the one its last prompt carried
+  // (src/group/teamHandbooks.ts): the handbook's id and length.
+  handbookSent?: string
+  handbookPending?: { messageId: string; key: string }
   id: string
   chatId: string
   createdBy?: 'orchestration-auto' | 'orchestration-template' | 'team-formation'

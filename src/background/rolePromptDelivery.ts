@@ -11,7 +11,7 @@ import { buildDiscussionTurnPrompt, discussionTranscript } from '../group/discus
 import { buildProjectPrompt } from '../group/project'
 import { memoryItemsForPrompt, noteMemoryPending, withMemoryBlock } from '../group/memoryPrompt'
 import { wantsMemoryProposals, withMemoryProposalInstruction } from '../group/memoryProposals'
-import { withTeamHandbook } from '../group/teamHandbooks'
+import { noteHandbookPending, webMemberHandbook, withTeamHandbook, withWebMemberHandbook } from '../group/teamHandbooks'
 import { pollInstruction } from '../group/poll'
 import { buildFactCheckPrompt, readCheckableRound, sourcesInstruction } from '../group/sources'
 import { normalizeLanguage } from '../shared/i18n'
@@ -84,7 +84,10 @@ export function prepareRolePromptDelivery(input: PrepareRolePromptDeliveryInput)
   const asksForProposals = wantsMemoryProposals(input.store.settings, input.chat, input.userMessage)
   // 群资料库: the passages of the group's library this request brings up (groupLibrary.ts).
   const libraryPassages = libraryPassagesForPrompt({ store: input.store, chat: input.chat, role: input.role, message: input.userMessage })
-  const withAdditions = (prompt: string) => withTeamHandbook(withMemoryProposalInstruction(withLibraryBlock(withMemoryBlock(prompt, memoryItems, language), libraryPassages, language), asksForProposals, language), input.chat, language)
+  const withMaterial = (prompt: string) => withMemoryProposalInstruction(withLibraryBlock(withMemoryBlock(prompt, memoryItems, language), libraryPassages, language), asksForProposals, language)
+  // The handbook last: its closing line starts the task. Whole, for a model that keeps no
+  // conversation; a web member's goes once per site conversation (teamHandbooks.ts).
+  const withAdditions = (prompt: string) => withTeamHandbook(withMaterial(prompt), input.chat, language)
 
   if (isExternalModelRole(input.role)) {
     const model = requireExternalModelForRole(input.store, input.role)
@@ -114,6 +117,8 @@ export function prepareRolePromptDelivery(input: PrepareRolePromptDeliveryInput)
   // A web member's site conversation keeps what it is sent: see memoryPrompt.ts.
   noteMemoryPending(input.role, input.userMessage.id, memoryItems)
   noteLibraryPending(input.role, input.userMessage.id, libraryPassages)
+  const handbook = webMemberHandbook(input.chat, input.role, input.userMessage)
+  noteHandbookPending(input.role, input.userMessage.id, handbook)
   const unsyncedContext = buildUnsyncedContext(input.chat, input.role, input.messages, input.userMessage, maxContextChars, input.store.settings.language)
   // An 独立 member's first prompt in a conversation that started over carries its earlier exchange
   // (a 协作 member gets it with the group's messages, above).
@@ -149,8 +154,9 @@ export function prepareRolePromptDelivery(input: PrepareRolePromptDeliveryInput)
         roleId: input.role.id,
         messageId: input.userMessage.id,
         replyAttemptId,
-        content: withAdditions(content),
+        content: withWebMemberHandbook(withMaterial(content), handbook, input.chat, language),
         includesPersona,
+        ...(handbook.kind === 'file' ? { files: [handbook.file] } : {}),
       },
       ...images,
       // Its backup may answer if the site cannot take the prompt (memberBackup.ts).

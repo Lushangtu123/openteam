@@ -3,6 +3,7 @@ import { createDefaultStore } from '../group/store'
 import type { ExternalModelFormat, GroupChat, GroupMessage, GroupRole } from '../group/types'
 import { prepareRolePromptDelivery } from './rolePromptDelivery'
 import { backupDeliveryFor } from './memberBackup'
+import { confirmHandbookSent, forgetHandbookSent } from '../group/teamHandbooks'
 
 describe('team execution handbook delivery', () => {
   it.each(['site', 'openai', 'local-agent'] as const)('sends the selected handbook intact to a %s member', source => {
@@ -20,6 +21,73 @@ describe('team execution handbook delivery', () => {
     expect(prompt).toContain(content)
     expect(prompt).toContain('PWA Skills')
     expect(prompt).toContain('实现待办工具')
+  })
+})
+
+describe('team execution handbook for a web member', () => {
+  function setup(content: string, source: 'site' | 'openai' = 'site') {
+    const store = createDefaultStore()
+    store.settings.language = 'zh-CN'
+    const chat: GroupChat = { id: 'c', name: '项目', mode: 'collaborative', roleIds: ['r'], messageIds: [], nextMessageSeq: 1, status: 'ready', createdAt: 1, updatedAt: 1, executionHandbook: { id: 'pwa', name: 'PWA Skills', content } }
+    const role: GroupRole = { id: 'r', chatId: 'c', name: '工程师', status: 'ready', contextCursor: 0, createdAt: 1, updatedAt: 1, ...(source === 'site' ? { chatSite: 'chatgpt' as const } : { modelSource: 'external' as const, externalModelId: 'model' }) }
+    if (source !== 'site') store.settings.externalModelsById.model = { id: 'model', name: '模型', format: 'openai', baseUrl: '', apiKey: '', modelName: 'custom', createdAt: 1, updatedAt: 1 }
+    Object.assign(store, { chatsById: { c: chat }, rolesById: { r: role } })
+    let seq = 0
+    const ask = (fields: Partial<GroupMessage> = {}) => {
+      seq += 1
+      const userMessage: GroupMessage = { id: `m${seq}`, chatId: 'c', seq, type: 'user', content: `第 ${seq} 个问题`, targetRoleIds: ['r'], createdAt: seq, status: 'pending', ...fields }
+      store.messagesById[userMessage.id] = userMessage
+      chat.messageIds.push(userMessage.id)
+      return { id: userMessage.id, ...prepareRolePromptDelivery({ store, chat, role, userMessage, roles: [role], messages: chat.messageIds.map(id => store.messagesById[id]), timestamp: seq, newId: () => 'attempt', runtimeFrames: { getByRole: () => ({ chatId: 'c', roleId: 'r', tabId: 1, frameId: 2, ready: true, lastSeenAt: 1 }) } }) }
+    }
+    return { store, role, ask }
+  }
+
+  it('goes with the first prompt of its site conversation only, and again once that conversation starts over', () => {
+    const content = '# PWA\n先核对需求，再实现、验证和交付。'
+    const { role, ask } = setup(content)
+    const first = ask()
+    expect(first.delivery!.message.content).toContain(content)
+    expect(role.handbookPending).toEqual({ messageId: first.id, key: expect.any(String) })
+    // Not yet confirmed by the site: it goes again.
+    expect(ask().delivery!.message.content).toContain(content)
+    // The site took it (TEAM_SEND_ACK): later prompts name it and leave its text out.
+    confirmHandbookSent(role, role.handbookPending!.messageId)
+    const later = ask().delivery!.message.content
+    expect(later).not.toContain(content)
+    expect(later).toContain('按这个对话里先前发过的本团队执行手册「PWA Skills」执行。')
+    // A changed handbook goes again, as does a conversation that started over.
+    role.handbookSent = 'pwa:other'
+    expect(ask().delivery!.message.content).toContain(content)
+    confirmHandbookSent(role, role.handbookPending!.messageId)
+    forgetHandbookSent(role)
+    expect(ask().delivery!.message.content).toContain(content)
+  })
+
+  it('goes as a .md file attached to that prompt when it is long, the prompt saying where it is', () => {
+    const content = '# PWA\n' + '完整手册内容，按章节组织。'.repeat(3000)
+    const { ask } = setup(content)
+    const { delivery } = ask()
+    expect(delivery!.message.content).not.toContain('完整手册内容')
+    expect(delivery!.message.content).toContain(`本团队执行手册「PWA Skills」在附件「PWA Skills.md」里（${content.length} 字）`)
+    expect(delivery!.message.files).toEqual([{ fileName: 'PWA Skills.md', mimeType: 'text/markdown', data: expect.any(String) }])
+    expect(new TextDecoder().decode(Uint8Array.from(atob(delivery!.message.files![0].data), char => char.charCodeAt(0)))).toBe(content)
+  })
+
+  it('goes whole to an API member every time, and to a web member\'s backup model: they keep no conversation', () => {
+    const content = '# PWA\n' + '完整手册内容，按章节组织。'.repeat(3000)
+    const api = setup(content, 'openai')
+    expect(api.ask().externalDelivery!.prompt).toContain(content)
+    expect(api.ask().externalDelivery!.prompt).toContain(content)
+    expect(api.ask().externalDelivery).not.toHaveProperty('files')
+
+    const web = setup('# PWA\n先核对需求。')
+    web.store.settings.externalModelsById.backup = { id: 'backup', name: '备用', format: 'openai', baseUrl: '', apiKey: '', modelName: 'custom', createdAt: 1, updatedAt: 1 }
+    web.role.backupModelId = 'backup'
+    web.role.handbookSent = `pwa:${'# PWA\n先核对需求。'.length}`
+    const { delivery } = web.ask()
+    expect(delivery!.message.content).not.toContain('先核对需求。')
+    expect(delivery!.backupPrompt).toContain('先核对需求。')
   })
 })
 

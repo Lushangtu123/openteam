@@ -58,6 +58,11 @@ describe('background prompt delivery', () => {
     expect(tabsSendMessage).toHaveBeenCalledWith(101, { ...message, files: [{ fileName: 'chart.png', mimeType: 'image/png', data: 'AAAA' }] }, { frameId: 7 })
     await expect(createPromptSender({ log: { info: vi.fn(), warn: vi.fn() } })({ roleId: 'role-1', tabId: 101, frameId: 7, message, imageAttachmentIds: ['img-1'] }))
       .rejects.toThrow('当前环境不支持发送图片')
+
+    // A file the prompt already carries (the team's handbook) goes with the images.
+    const handbook = { fileName: 'PWA.md', mimeType: 'text/markdown', data: 'IyBQV0E=' }
+    await createPromptSender({ log: { info: vi.fn(), warn: vi.fn() }, loadImages })({ roleId: 'role-1', tabId: 101, frameId: 7, message: { ...message, files: [handbook] }, imageAttachmentIds: ['img-1'] })
+    expect(tabsSendMessage).toHaveBeenLastCalledWith(101, { ...message, files: [handbook, { fileName: 'chart.png', mimeType: 'image/png', data: 'AAAA' }] }, { frameId: 7 })
   })
 
   it('retries prompt delivery through a shared helper using the latest frame binding', async () => {

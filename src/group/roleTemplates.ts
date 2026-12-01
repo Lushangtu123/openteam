@@ -1,4 +1,5 @@
 import { forgetLibrarySent } from './groupLibrary'
+import { forgetHandbookSent } from './teamHandbooks'
 import { forgetMemorySent } from './memoryPrompt'
 import { deleteMemoryForRole } from './memoryStore'
 import { normalizeChatGptGptsUrl, normalizeGrokProjectUrl } from './conversationUrl'
@@ -323,6 +324,7 @@ export function updateGroupRole(
     role.conversationStartedAfterSeq = chat.nextMessageSeq - 1
     forgetMemorySent(role)
     forgetLibrarySent(role)
+    forgetHandbookSent(role)
     role.status = 'pending'
     delete role.geminiConversationId
     delete role.geminiConversationUrl

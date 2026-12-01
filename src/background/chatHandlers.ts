@@ -1,4 +1,5 @@
 import { forgetLibrarySent } from '../group/groupLibrary'
+import { forgetHandbookSent } from '../group/teamHandbooks'
 import { forgetMemorySent } from '../group/memoryPrompt'
 import { copyMemoryForChat, deleteMemoryForChat } from '../group/memoryStore'
 import { chatSiteLabel, isChatSite } from '../group/chatSites'
@@ -284,6 +285,7 @@ export function createChatHandlers(deps: ChatHandlersDependencies): BackgroundMe
         // Its site conversation starts over: it holds no memory items any more.
         forgetMemorySent(role)
         forgetLibrarySent(role)
+        forgetHandbookSent(role)
         role.updatedAt = timestamp
         delete role.geminiConversationId
         delete role.geminiConversationUrl

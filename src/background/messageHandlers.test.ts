@@ -278,7 +278,7 @@ describe('background message handlers', () => {
     const store = createStoreWithReadyRole()
     const role = store.rolesById['role-1']
     const saved = 'https://chatgpt.com/c/6aec2ed9-a14c-83e8-98bb-cff4d37e0c07'
-    Object.assign(role, { chatSite: 'chatgpt', geminiConversationUrl: saved, memorySent: { old: 1 }, memoryPending: { messageId: 'msg-q', sent: { db: 4 } } })
+    Object.assign(role, { chatSite: 'chatgpt', geminiConversationUrl: saved, memorySent: { old: 1 }, memoryPending: { messageId: 'msg-q', sent: { db: 4 } }, handbookPending: { messageId: 'msg-q', key: 'pwa:9' } })
     store.messagesById['msg-q'] = { id: 'msg-q', chatId: 'chat-1', seq: 1, type: 'user', content: '问题', targetRoleIds: ['role-1'], createdAt: 1, status: 'pending', deliveryStatus: { 'role-1': 'pending' } }
     vi.doMock('./storeAccess', async importOriginal => {
       const actual = await importOriginal<typeof import('./storeAccess')>()
@@ -308,11 +308,15 @@ describe('background message handlers', () => {
     await send('TEAM_SEND_ACK', { messageId: 'msg-q' })
     expect(role.memorySent).toEqual({ old: 1, db: 4 })
     expect(role.memoryPending).toBeUndefined()
+    // The execution handbook it carried too.
+    expect(role.handbookSent).toBe('pwa:9')
+    expect(role.handbookPending).toBeUndefined()
 
     // The site opened its start page instead of the conversation: a new chat, which holds nothing.
     await send('TEAM_ROLE_CONVERSATION_UPDATED', { conversationUrl: 'https://chatgpt.com/' })
     expect(role.geminiConversationUrl).toBeUndefined()
     expect(role.memorySent).toBeUndefined()
+    expect(role.handbookSent).toBeUndefined()
   })
 
   it('forgets a conversation its site sent the member away from, and gives it the chat again', async () => {

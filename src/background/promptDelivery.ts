@@ -58,7 +58,8 @@ export function createPromptSender({ log, loadImages, sendToFrame = (tabId, fram
     try {
       const imageIds = delivery.imageAttachmentIds ?? []
       if (imageIds.length > 0 && !loadImages) throw new Error('当前环境不支持发送图片')
-      const message = imageIds.length > 0 && loadImages ? { ...delivery.message, files: await loadImages(imageIds) } : delivery.message
+      // Files the prompt already carries (the team's handbook, teamHandbooks.ts) go with the images.
+      const message = imageIds.length > 0 && loadImages ? { ...delivery.message, files: [...(delivery.message.files ?? []), ...await loadImages(imageIds)] } : delivery.message
       const response = await sendToFrame(delivery.tabId, delivery.frameId, message)
       if (isRecord(response) && response.ok === false) {
         throw new Error(readOptionalString(response.error) ?? readOptionalString(response.message) ?? 'Gemini prompt delivery failed')
