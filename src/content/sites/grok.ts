@@ -124,9 +124,10 @@ export function createGrokAdapter(options: GrokAdapterOptions = {}): ChatSiteAda
 
 // Grok's own messages that mean a reply will not come: its connection banner and "Network error
 // occurred" toast (from grok.com's error-toast and gateway-connection-banner strings), and the wall a
-// signed-out guest gets after sending ("Continue your conversation / Sign up to continue").
+// signed-out guest gets after sending ("Continue your conversation / Sign up to continue"), and the
+// free plan's limit ("Free tier limit reached", over the composer: no reply until it resets).
 // "Testing your connection…" is left out: it is a check in progress.
-const GROK_ERROR_TEXT = /^(Your network or security software is blocking Grok|Grok is having trouble with its real-time connection|Grok can.t be reached right now|Network error occurred)/i
+const GROK_ERROR_TEXT = /^(Your network or security software is blocking Grok|Grok is having trouble with its real-time connection|Grok can.t be reached right now|Network error occurred|Free tier limit reached)/i
 const GROK_LOGIN_TEXT = /^(Your session has ended|Continue your conversation$|Sign up to continue)/i
 const GROK_NOTICE_CANDIDATES = '[role="alert"], [role="status"], [data-sonner-toast], h1, h2, h3, h4, p, span:not(:has(*)), div:not(:has(*))'
 

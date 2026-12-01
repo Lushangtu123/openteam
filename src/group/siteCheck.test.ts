@@ -141,6 +141,19 @@ describe('what each site went through', () => {
   })
 })
 
+describe('a site at its limit', () => {
+  it('says the site\'s quota is used up, and is not asked again: loading its page cannot help', () => {
+    const { store, chat, reply, health } = checkStore(['grok', 'qwen'])
+    reply('grok', 'error', '回复失败：Free tier limit reached\n\n可以点击下方的重新回复按钮再试一次。')
+    health('qwen', { status: 'error', reason: 'site-error', detail: 'You have reached your usage limit' })
+    const [grok, qwen] = siteCheckResults(store, chat, START + 5000)
+    expect(grok).toMatchObject({ outcome: 'failed', detail: 'Free tier limit reached', limited: true })
+    expect(qwen).toMatchObject({ outcome: 'page-problem', limited: true })
+    expect(siteCheckExplanation(grok, false)).toBe('网站的额度用完了（Free tier limit reached）。等额度恢复，或升级账号后再查。')
+    expect(siteCheckExplanation(grok, true)).toBe('The site\'s quota is used up (Free tier limit reached). Check again once it resets, or after upgrading the account.')
+  })
+})
+
 describe('what a check cannot vouch for', () => {
   it('does not take a reply that was cut off before any of it was read as working', () => {
     const notice = '⚠️ 这条回复还没有读完，成员页面就关闭或重新加载了（OpenTeam 页面被关闭或刷新，或浏览器被关闭）。站点上可能已经写完。\n\n可以点击下方的重新同步完整回复按钮把它读回来。'

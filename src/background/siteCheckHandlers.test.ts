@@ -6,7 +6,7 @@ import type { RuntimeMessage } from './runtimeClient'
 
 // What a site does each time it is asked: reply OK, fail, never answer, show an error page (until
 // its page is loaded again), or ask to sign in.
-type Answer = 'ok' | 'error' | 'none' | 'page-error' | 'login'
+type Answer = 'ok' | 'error' | 'none' | 'page-error' | 'login' | 'limit'
 
 interface Options {
   failOn?: string
@@ -99,8 +99,10 @@ async function setup(options: Options = {}) {
         question.deliveryStatus![roleId] = answer === 'ok' ? 'received' : answer === 'error' ? 'error' : 'sent'
         if (answer === 'page-error') role.siteHealth = { siteId: site, status: 'blocked', reason: 'http-error', detail: '504 Gateway Time-out', updatedAt: clock }
         if (answer === 'login') role.siteHealth = { siteId: site, status: 'unauthorized', reason: 'login', updatedAt: clock }
-        if (answer !== 'ok' && answer !== 'error') continue
-        const reply: GroupMessage = { id: `${question.id}-${site}`, chatId: chat.id, seq: chat.nextMessageSeq++, type: 'assistant', roleId, sourceMessageId: question.id, content: answer === 'ok' ? 'OK' : '回复失败：RESPONSE_NOT_FOUND', createdAt: clock, status: answer === 'ok' ? 'received' : 'error' }
+        if (answer === 'limit') question.deliveryStatus![roleId] = 'error'
+        if (answer !== 'ok' && answer !== 'error' && answer !== 'limit') continue
+        const failure = answer === 'limit' ? '回复失败：Free tier limit reached' : '回复失败：RESPONSE_NOT_FOUND'
+        const reply: GroupMessage = { id: `${question.id}-${site}`, chatId: chat.id, seq: chat.nextMessageSeq++, type: 'assistant', roleId, sourceMessageId: question.id, content: answer === 'ok' ? 'OK' : failure, createdAt: clock, status: answer === 'ok' ? 'received' : 'error' }
         store.messagesById[reply.id] = reply
         chat.messageIds.push(reply.id)
       }
@@ -167,6 +169,14 @@ describe('background site check', () => {
     // Hidden and failing twice: not checked. Answered the second time, or answering at once: working.
     expect(chat.siteCheck?.hiddenRoleIds).toEqual(['gemini', 'claude', 'kimi'].map(site => `${chat.id}-${site}`))
     expect(outcomes(chat)).toMatchObject({ gemini: 'page-hidden (again)', kimi: 'ok (again)', claude: 'ok', chatgpt: 'ok' })
+  })
+
+  it('does not ask a site at its limit again: its page loaded again cannot help', async () => {
+    const { check, outcomes, recoverMember, sends } = await setup({ answers: { grok: ['limit'], kimi: ['error', 'ok'] } })
+    const chat = await check()
+    expect(outcomes(chat)).toMatchObject({ grok: 'failed', kimi: 'ok (again)' })
+    expect(recoverMember).toHaveBeenCalledTimes(1)
+    expect(sends()[1]).toMatch(/^@Kimi /)
   })
 
   it('leaves signing in to the user, without a second try', async () => {

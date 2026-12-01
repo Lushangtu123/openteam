@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it, vi } from 'vitest'
+import { isSiteLimitMessage } from '../../group/siteUsage'
 import { createGrokAdapter, findGrokNotice, readGrokImages } from './grok'
 
 describe('Grok site adapter', () => {
@@ -292,6 +293,13 @@ describe('Grok site adapter', () => {
 
     document.body.innerHTML = composer + '<ol><li data-sonner-toast="" data-type="error"><div>Network error occurred</div></li></ol>'
     expect(findGrokNotice()?.kind).toBe('error')
+
+    // The free plan's limit (December 2026): no reply comes until it resets. Its wording is a site
+    // limit's, so OpenTeam also leaves Grok's members alone for a while (siteUsage.ts).
+    document.body.innerHTML = composer + '<div class="upsell"><div><span>Free tier limit reached</span><span>Try again later or upgrade for much higher limits and premium features.</span></div><button>Upgrade</button></div>'
+    expect(findGrokNotice()).toEqual({ kind: 'error', text: 'Free tier limit reached' })
+    expect(adapter.checkStatus?.({ pageAgeMs: 60_000, now: 5 })).toMatchObject({ status: 'error', reason: 'site-error', detail: 'Free tier limit reached' })
+    expect(isSiteLimitMessage('Free tier limit reached')).toBe(true)
 
     document.body.innerHTML = composer + '<div class="card"><h3>Continue your conversation</h3><p>Sign up to continue seamlessly with Grok’s full power</p></div><button>Sign up</button>'
     expect(findGrokNotice()).toEqual({ kind: 'login', text: 'Continue your conversation' })

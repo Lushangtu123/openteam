@@ -147,7 +147,8 @@ export function createSiteCheckHandlers(deps: SiteCheckHandlerDependencies): Bac
     const store = await deps.loadStore()
     const chat = store.chatsById[chatId]
     if (!chat) return
-    const failedResults = siteCheckResults(store, chat, deps.now()).filter(result => siteCheckRetries(result.outcome))
+    // A site at its limit is left as it is: loading its page again cannot help.
+    const failedResults = siteCheckResults(store, chat, deps.now()).filter(result => siteCheckRetries(result.outcome) && !result.limited)
     const failed = failedResults.map(result => result.roleId)
     if (!failed.length) return
     // What the first try showed, kept: loading the page again clears what the page said.

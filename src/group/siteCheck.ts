@@ -8,6 +8,7 @@
 // a slow page or a passing server error is not the site having changed.
 import { CHAT_SITE_INFO, CHAT_SITES, type ChatSite } from './chatSites'
 import { textReadBeforeInterruption } from './replyInterruption'
+import { isSiteLimitMessage } from './siteUsage'
 import { isOpenTeamRequest } from './roundSummary'
 import type { GroupChat, GroupMessage, GroupRole, OpenTeamLanguage, OpenTeamStore } from './types'
 
@@ -43,6 +44,8 @@ export interface SiteCheckResult {
   tries?: SiteCheckTry[]
   // Its page was hidden at some time during the check.
   pageHidden?: boolean
+  // The site said its quota is used up (src/group/siteUsage.ts): asking again cannot help.
+  limited?: boolean
 }
 
 // One question to a site and what came of it.
@@ -108,7 +111,8 @@ export function siteCheckDeadline(store: Pick<OpenTeamStore, 'messagesById'>, ch
 
 export function siteCheckResults(store: Pick<OpenTeamStore, 'messagesById' | 'rolesById'>, chat: GroupChat, now: number): SiteCheckResult[] {
   const hidden = new Set(chat.siteCheck?.hiddenRoleIds ?? [])
-  return siteResults(store, chat, now).map(result => {
+  return siteResults(store, chat, now).map(found => {
+    const result = (found.outcome === 'failed' || found.outcome === 'page-problem') && isSiteLimitMessage(found.detail) ? { ...found, limited: true } : found
     const marked = hidden.has(result.roleId) ? { ...result, pageHidden: true } : result
     if (!hidden.has(result.roleId) || !HIDDEN_PAGE_FAILS.has(result.outcome)) return marked
     const { detail: _said, ...rest } = marked
@@ -231,6 +235,10 @@ export function siteCheckSummary(results: SiteCheckResult[], language: OpenTeamL
 
 // What a site's result means, and what to do about it.
 export function siteCheckExplanation(result: SiteCheckResult, en: boolean): string {
+  if (result.limited && siteCheckNeedsAttention(result.outcome)) {
+    const said = result.detail ? (en ? ` (${result.detail})` : `（${result.detail}）`) : ''
+    return en ? `The site's quota is used up${said}. Check again once it resets, or after upgrading the account.` : `网站的额度用完了${said}。等额度恢复，或升级账号后再查。`
+  }
   if (result.retried && result.outcome === 'waiting') return en ? 'The first try did not work: its page was loaded again and it is asked once more.' : '第一次没成功，已重新打开页面，正在再问一次。'
   const said = outcomeExplanation(result, en)
   if (!result.retried || !siteCheckNeedsAttention(result.outcome) || result.outcome === 'page-hidden') return said
