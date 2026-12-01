@@ -40,6 +40,22 @@ export function readEditorText(editor: HTMLElement, options: { normalizeNbsp?: b
   return text.trim()
 }
 
+// How long a page has to take a prompt sent with Enter: it empties its box when it does.
+export const ENTER_SUBMIT_CHECK_MS = 3000
+
+// Presses Enter in the box (the page's send button was not there to click) and resolves to whether
+// the page took the prompt: its box emptied. A page may ignore an Enter a script presses, and the
+// prompt then stays in the box: that is not sent, whatever the Enter returned.
+export async function submitWithEnter(editor: HTMLElement, checkMs = ENTER_SUBMIT_CHECK_MS): Promise<boolean> {
+  tryKeyboardSubmit(editor)
+  const deadline = Date.now() + checkMs
+  while (Date.now() < deadline) {
+    if (!editor.isConnected || !readEditorText(editor).trim()) return true
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  return !editor.isConnected || !readEditorText(editor).trim()
+}
+
 export function tryKeyboardSubmit(editor: HTMLElement): boolean {
   editor.focus()
   return dispatchEnter(editor) || dispatchEnter(editor, { metaKey: true })

@@ -3,7 +3,7 @@ import { checkSiteHealth, type SiteHealthContext } from './siteHealth'
 import type { ChatSiteAdapter, ConversationSnapshot, SiteStatusInfo } from './types'
 import { keepDeepestResponseContainers } from '../responseContainers'
 import { readResponseTextFromCopyAction } from './clipboardCopy'
-import { readEditorText, setContentEditableText, tryKeyboardSubmit } from './contentEditable'
+import { readEditorText, setContentEditableText, ENTER_SUBMIT_CHECK_MS, submitWithEnter } from './contentEditable'
 import { extractMarkdownFromDom } from './domMarkdown'
 import { buttonLabelMatches, describeElement, extractCleanTextFromDom, findClosestMatchingAncestor } from './domText'
 import { isClickableButton, querySelectorFirstMatching, waitForClickableButton } from './waitForElement'
@@ -135,7 +135,11 @@ export function createChatGptAdapter(options: ChatGptAdapterOptions = {}): ChatS
       const sendButton = await waitForClickableButton(CHATGPT_SELECTORS.sendButton, inputTimeoutMs, 'ChatGPT 发送按钮暂不可用，请稍后重试')
       sendButton.click()
     } catch (error) {
-      if (!tryKeyboardSubmit(editor)) throw error
+      if (await submitWithEnter(editor, Math.min(ENTER_SUBMIT_CHECK_MS, inputTimeoutMs))) return
+      // What the page had, in the failure the group shows, to look into later.
+      const buttons = document.querySelectorAll(CHATGPT_SELECTORS.sendButton).length
+      const seen = buttons ? `找到 ${buttons} 个发送按钮，不能点` : '页面上没有发送按钮'
+      throw new Error(`${error instanceof Error ? error.message : String(error)}（${seen}）`)
     }
   }
 

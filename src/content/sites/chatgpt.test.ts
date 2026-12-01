@@ -523,3 +523,23 @@ describe('ChatGPT site adapter', () => {
     expect(createChatGptAdapter().isGenerating()).toBe(true)
   })
 })
+
+describe('ChatGPT with no send button to click', () => {
+  it('presses Enter instead, and fails when the prompt stays in the box: the page did not send it', async () => {
+    document.body.innerHTML = '<form data-chatgpt-composer=""><div contenteditable="true" data-composer-markdown=""></div></form>'
+    const editor = document.querySelector<HTMLElement>('[contenteditable="true"]')!
+    const sendsOnEnter = (event: KeyboardEvent) => {
+      if (event.key === 'Enter') editor.textContent = ''
+    }
+    editor.addEventListener('keydown', sendsOnEnter)
+    await createChatGptAdapter({ inputTimeoutMs: 50 }).fillAndSend('hello', true)
+    expect(editor.textContent).toBe('')
+
+    editor.removeEventListener('keydown', sendsOnEnter)
+    await expect(createChatGptAdapter({ inputTimeoutMs: 50 }).fillAndSend('hello', true)).rejects.toThrow('ChatGPT 发送按钮暂不可用，请稍后重试（页面上没有发送按钮）')
+    expect(editor.textContent).toBe('hello')
+    // What the page had, said in the failure, to look into later.
+    editor.insertAdjacentHTML('afterend', '<button aria-label="Send" disabled></button>')
+    await expect(createChatGptAdapter({ inputTimeoutMs: 50 }).fillAndSend('hello', true)).rejects.toThrow('ChatGPT 发送按钮暂不可用，请稍后重试（找到 1 个发送按钮，不能点）')
+  })
+})

@@ -200,3 +200,20 @@ describe('Claude site adapter', () => {
     expect(createClaudeAdapter().readResponseMarkdown?.(response)).toBe('## 方案\n\n**结论**：可以做\n\n- 先做复制\n- 再做兜底\n\n```\nconst ok = true\n```')
   })
 })
+
+describe('Claude with no send button to click', () => {
+  it('presses Enter instead, and fails when the prompt stays in the box: the page did not send it', async () => {
+    document.body.innerHTML = '<fieldset><div class="ProseMirror" contenteditable="true"></div></fieldset>'
+    const editor = document.querySelector<HTMLElement>('[contenteditable="true"]')!
+    const sendsOnEnter = (event: KeyboardEvent) => {
+      if (event.key === 'Enter') editor.textContent = ''
+    }
+    editor.addEventListener('keydown', sendsOnEnter)
+    await createClaudeAdapter({ inputTimeoutMs: 50 }).fillAndSend('hello', true)
+    expect(editor.textContent).toBe('')
+
+    editor.removeEventListener('keydown', sendsOnEnter)
+    await expect(createClaudeAdapter({ inputTimeoutMs: 50 }).fillAndSend('hello', true)).rejects.toThrow('Claude 发送按钮暂不可用，请稍后重试')
+    expect(editor.textContent).toBe('hello')
+  })
+})

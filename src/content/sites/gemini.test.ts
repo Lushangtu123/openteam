@@ -67,11 +67,12 @@ describe('Gemini site adapter', () => {
     expect(clickListener).toHaveBeenCalledTimes(1)
   })
 
-  it('falls back to keyboard submit when Gemini send button cannot be found', async () => {
+  it('falls back to keyboard submit when Gemini send button cannot be found, and fails when the prompt stays in the box', async () => {
     document.body.innerHTML = '<rich-textarea><div contenteditable="true"></div></rich-textarea>'
     const editor = document.querySelector<HTMLElement>('[contenteditable="true"]')!
+    // A page that sends on Enter empties its box.
     const keydownListener = vi.fn((event: KeyboardEvent) => {
-      if (event.key === 'Enter') event.preventDefault()
+      if (event.key === 'Enter') editor.textContent = ''
     })
     editor.addEventListener('keydown', keydownListener)
 
@@ -79,6 +80,10 @@ describe('Gemini site adapter', () => {
 
     expect(keydownListener).toHaveBeenCalled()
     expect(keydownListener.mock.calls[0]?.[0]?.key).toBe('Enter')
+
+    // One that ignores a pressed Enter keeps the prompt: not sent, so it says so.
+    editor.removeEventListener('keydown', keydownListener)
+    await expect(createGeminiAdapter({ inputTimeoutMs: 50 }).fillAndSend('hello', true)).rejects.toThrow('Gemini 发送按钮暂不可用，请稍后重试')
   })
 
   it('reads assistant replies from deepest Gemini response containers', () => {

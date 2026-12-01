@@ -3,7 +3,7 @@ import { checkSiteHealth } from './siteHealth'
 import type { ChatSiteAdapter, ConversationSnapshot } from './types'
 import { keepDeepestResponseContainers } from '../responseContainers'
 import { readResponseTextFromCopyAction, findClickableCopyButton } from './clipboardCopy'
-import { readEditorText, setContentEditableText } from './contentEditable'
+import { ENTER_SUBMIT_CHECK_MS, readEditorText, setContentEditableText, submitWithEnter } from './contentEditable'
 import { extractMarkdownFromDom } from './domMarkdown'
 import { buttonLabelMatches, describeElement, extractCleanTextFromDom, findClosestMatchingAncestor } from './domText'
 import { isClickableButton, waitForClickableButton, waitForElement } from './waitForElement'
@@ -88,7 +88,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): ChatSit
       const sendButton = await waitForClickableButton(GEMINI_SELECTORS.sendButton, inputTimeoutMs, 'Gemini 发送按钮暂不可用，请稍后重试')
       sendButton.click()
     } catch (error) {
-      if (!tryKeyboardSubmit(editor)) throw error
+      if (!(await submitWithEnter(editor, Math.min(ENTER_SUBMIT_CHECK_MS, inputTimeoutMs)))) throw error
     }
   }
 
@@ -232,28 +232,6 @@ function findGeminiStopButton(): HTMLButtonElement | undefined {
   return [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => buttonLabelMatches(button, /stop|stopping|停止|中止/) && isClickableButton(button))
 }
 
-function tryKeyboardSubmit(editor: HTMLElement): boolean {
-  editor.focus()
-  return dispatchEnter(editor) || dispatchEnter(editor, { metaKey: true })
-}
-
-function dispatchEnter(editor: HTMLElement, options: { metaKey?: boolean } = {}): boolean {
-  const eventOptions = {
-    bubbles: true,
-    cancelable: true,
-    composed: true,
-    key: 'Enter',
-    code: 'Enter',
-    keyCode: 13,
-    which: 13,
-    metaKey: options.metaKey ?? false,
-  }
-
-  editor.dispatchEvent(new KeyboardEvent('keydown', eventOptions))
-  editor.dispatchEvent(new KeyboardEvent('keypress', eventOptions))
-  editor.dispatchEvent(new KeyboardEvent('keyup', eventOptions))
-  return true
-}
 
 // Gemini ignores files pasted into its input box (at least when signed out) and adds its file
 // inputs only while the "+" menu is open. Opening the menu is enough; its "Upload files" item is
