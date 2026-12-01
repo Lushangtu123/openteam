@@ -104,6 +104,12 @@ function handle(message) {
       }
       return
     case 'session/prompt':
+      // MOCK_ACP_LIMIT: an agent whose account is at its usage limit, as Codex's adapter answers then:
+      // a bare "Internal error", the reason in its data.
+      if (process.env.MOCK_ACP_LIMIT) {
+        send({ id: message.id, error: { code: -32603, message: 'Internal error', data: { message: 'You’ve hit your usage limit. Try again at 4:47 PM.', codexErrorInfo: 'usageLimitExceeded' } } })
+        return
+      }
       void prompt(message.id, message.params)
       return
     case 'session/cancel':

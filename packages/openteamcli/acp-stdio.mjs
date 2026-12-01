@@ -323,6 +323,13 @@ function textOf(content) {
   return content.type === 'text' && typeof content.text === 'string' ? content.text : ''
 }
 
+// An error's message, or the reason inside it when the message is only generic: Codex's adapter
+// answers a usage limit with "Internal error" and the limit in data.message.
 function readMessage(error) {
-  return error && typeof error === 'object' && typeof error.message === 'string' ? error.message : undefined
+  if (!error || typeof error !== 'object') return undefined
+  const inner = error.data && typeof error.data === 'object' && typeof error.data.message === 'string' && error.data.message.trim() ? error.data.message.trim() : undefined
+  const outer = typeof error.message === 'string' ? error.message : undefined
+  if (inner && (!outer || /^internal error$/i.test(outer.trim()))) return inner
+  if (inner && outer && !outer.includes(inner)) return `${outer}：${inner}`
+  return outer ?? inner
 }

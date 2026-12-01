@@ -78,6 +78,11 @@ describe('ACP over stdio', () => {
       .rejects.toThrow('本机智能体不能用你的账号：可能还没有登录，或者账号/订阅暂时不能用。在终端里直接用一次这个智能体就能看到具体原因（例如 Claude Code：运行 claude -p "hi"）。登录方式：Log in with Claude Code：Run `claude /login` in the terminal。')
   })
 
+  it('says the reason an agent gives inside a generic error, as Codex does at its usage limit', async () => {
+    await expect(runStdioAcpAgent({ ...agent, env: { MOCK_ACP_LIMIT: '1' } }, { prompt: 'x', cwd: workspace(), timeoutMs: 10_000 }))
+      .rejects.toThrow('You’ve hit your usage limit. Try again at 4:47 PM.')
+  })
+
   it('fails the run, and nothing else, when the agent leaves while a long prompt is being written to it', async () => {
     // Answers the handshake, then quits as soon as a prompt starts to arrive: the rest of a prompt
     // longer than the pipe holds can no longer be written (EPIPE). Unhandled, that ended the daemon.
