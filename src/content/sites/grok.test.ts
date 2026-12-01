@@ -244,6 +244,31 @@ describe('Grok site adapter', () => {
     expect(adapter.getAllAssistantReplies()).toEqual([])
   })
 
+  it('names each reply by its response id, so a new "OK" is told from the old ones while the page shows only the last few', () => {
+    // As Grok's page has it (December 2026): a row per turn, the reply's id on its wrapper and in
+    // the heading it is labelled by. The page keeps only the last few turns: as a reply comes in,
+    // the oldest leaves, and their count stays the same.
+    const turn = (id: string) => `
+      <div data-plane-row="gateway:${id}"><div id="response-${id}">
+        <div dir="auto" role="article" aria-labelledby="turn-heading-${id}" data-testid="assistant-message" data-message-bubble="">
+          <h2 id="turn-heading-${id}" class="sr-only">Grok</h2>
+          <div data-response-markdown="true"><p>OK</p></div>
+        </div>
+      </div></div>`
+    document.body.innerHTML = `<div role="log" data-testid="chat-transcript-scroller">${turn('37d1e2b3-8ecc')}${turn('21aa0e7f-0389')}</div>`
+
+    const adapter = createGrokAdapter()
+    const replies = adapter.getResponseContainers()
+    expect(replies.map(reply => adapter.readResponseId?.(reply))).toEqual(['37d1e2b3-8ecc', '21aa0e7f-0389'])
+    // Read from inside the reply too, and from the bubble when its wrapper is missing.
+    expect(adapter.readResponseId?.(replies[1].querySelector('p')!)).toBe('21aa0e7f-0389')
+    document.body.innerHTML = '<div dir="auto" role="article" aria-labelledby="turn-heading-abc" data-testid="assistant-message"><p>OK</p></div>'
+    expect(adapter.readResponseId?.(adapter.getResponseContainers()[0])).toBe('abc')
+    // Nothing to read: no id, rather than a made-up one.
+    document.body.innerHTML = '<div data-testid="assistant-message"><p>OK</p></div>'
+    expect(adapter.readResponseId?.(adapter.getResponseContainers()[0])).toBeUndefined()
+  })
+
   it('converts Grok reply DOM to markdown', () => {
     document.body.innerHTML = `
       <div data-testid="assistant-message">

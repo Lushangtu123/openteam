@@ -36,6 +36,17 @@ const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'BUTTON', 'TEXTAREA', 'SVG'])
 // held only the heading (its text not there yet) passed for a whole reply of "## Grok".
 const GROK_REPLY_CHROME = '.sr-only, [id^="turn-heading-"], .thinking-container'
 
+// The id Grok gives a reply: on its wrapper (div#response-<id>) and in the heading the reply is
+// labelled by (turn-heading-<id>). Grok's page keeps only the last few turns, the oldest leaving as
+// a reply comes in, so their count does not grow; a check's "OK" is told from the "OK"s before it
+// by this id (replyObserver.ts), as ChatGPT's and DeepSeek's are.
+function readGrokResponseId(element: Element): string | undefined {
+  const wrapper = element.closest('[id^="response-"]')
+  if (wrapper) return wrapper.id.slice('response-'.length) || undefined
+  const labelled = element.closest('[aria-labelledby^="turn-heading-"]')?.getAttribute('aria-labelledby')
+  return labelled?.slice('turn-heading-'.length) || undefined
+}
+
 interface GrokAdapterOptions {
   href?: string
   inputTimeoutMs?: number
@@ -87,6 +98,7 @@ export function createGrokAdapter(options: GrokAdapterOptions = {}): ChatSiteAda
     getConversationSnapshot,
     getConversationId,
     getResponseContainers,
+    readResponseId: readGrokResponseId,
     getAllAssistantReplies,
     readResponseText: extractCleanText,
     readResponseImages: readGrokImages,
