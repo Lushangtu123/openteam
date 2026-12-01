@@ -519,9 +519,10 @@ export function createProjectRunner(ctx: ProjectRunnerContext) {
 
   // Inside the send mutation: a message the user sends while a project runs is a note for the
   // coordinator. Returns whether the coordinator was waiting for it.
-  function addNote(store: OpenTeamStore, chat: GroupChat, raw: string, timestamp: number): { note: GroupMessage; answered: boolean } {
+  // attachments: what the user attached to it (a web page, a file), whose text goes with the note.
+  function addNote(store: OpenTeamStore, chat: GroupChat, raw: string, timestamp: number, attachments?: GroupMessage['attachments']): { note: GroupMessage; answered: boolean } {
     const project = requireProject(chat)
-    const note: GroupMessage = { id: ctx.newId('msg'), chatId: chat.id, seq: chat.nextMessageSeq, type: 'user', content: raw, projectNoteOf: project.goalMessageId, targetRoleIds: [], createdAt: timestamp, status: 'received' }
+    const note: GroupMessage = { id: ctx.newId('msg'), chatId: chat.id, seq: chat.nextMessageSeq, type: 'user', content: raw, ...(attachments?.length ? { attachments } : {}), projectNoteOf: project.goalMessageId, targetRoleIds: [], createdAt: timestamp, status: 'received' }
     store.messagesById[note.id] = note
     chat.messageIds.push(note.id)
     chat.nextMessageSeq += 1

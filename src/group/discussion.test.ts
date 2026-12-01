@@ -93,6 +93,13 @@ describe('discussions', () => {
     expect(prompt).toContain('讨论的话题（用户提出）：\n要不要重写登录模块？')
     expect(prompt).toContain('【架构师】\n应该重写。@产品 你觉得呢？')
     expect(prompt).toContain('【用户补充】\n预算只有两周')
+    // A note may carry a web page or a file: the next speakers read it.
+    store.messagesById.n1.attachments = [{ id: 'f', type: 'file', status: 'ready', fileName: '竞品介绍.md', mimeType: 'text/markdown', size: 20, text: '竞品已经重写过登录。' }]
+    const withPage = buildDiscussionTurnPrompt({ store, chat, request, role: store.rolesById.b, roles: members, includePersona: true, language: 'zh-CN' })
+    expect(withPage).toContain('【用户补充】\n预算只有两周\n\n附件 竞品介绍.md：')
+    expect(withPage).toContain('竞品已经重写过登录。')
+    store.messagesById.n1.content = ''
+    expect(discussionTranscript(store, chat, 'topic').map(entry => entry.kind)).toEqual(['turn', 'note'])
     expect(prompt).toContain('现在轮到你发言（第 2/4 轮）')
     expect(prompt).toContain('（@架构师）')
     expect(prompt).not.toContain('第 1/4 轮')

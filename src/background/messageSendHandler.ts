@@ -88,17 +88,21 @@ export function createMessageSendHandler(ctx: MessageHandlerContext, roundHandle
         poll = { question: pollInput.question, options: pollInput.options, round, ...(pollInput.of ? { of: pollInput.of } : {}) }
       }
 
+      // A note may carry what the user attached (a web page, a PDF, a Word or text file): its text
+      // goes to the members with the note. Not a picture: a project's and a discussion's requests
+      // carry no images, as when a project starts.
+      const noteAttachments = uploads.length ? uploads.map(({ id, upload }) => uploadAttachment(id, upload)) : undefined
       // While a project runs, what the user sends is a note for its coordinator; an answer to the
       // coordinator's question lets the project go on.
       if (isProjectActive(chat.project)) {
-        if (uploads.length > 0) throw new Error('项目进行中，补充的消息暂不支持附件')
-        const { note, answered } = projectRunner.addNote(store, chat, raw, timestamp)
+        if (uploads.some(({ upload }) => upload.kind === 'image')) throw new Error('项目进行中，补充的消息暂不支持图片，可以附上网页、PDF、Word 或文本文件')
+        const { note, answered } = projectRunner.addNote(store, chat, raw, timestamp, noteAttachments)
         return { message: note, deliveries: [], externalDeliveries: [], resumeProject: answered }
       }
       // While members take turns, what the user sends goes to the next speakers as a note.
       if (isDiscussionRunning(chat) && chat.discussion) {
-        if (uploads.length > 0) throw new Error('讨论进行中，补充的消息暂不支持附件')
-        const note: GroupMessage = { id: deps.newId('msg'), chatId: chat.id, seq: chat.nextMessageSeq, type: 'user', content: raw, discussionNoteOf: chat.discussion.topicMessageId, targetRoleIds: [], createdAt: timestamp, status: 'received' }
+        if (uploads.some(({ upload }) => upload.kind === 'image')) throw new Error('讨论进行中，补充的消息暂不支持图片，可以附上网页、PDF、Word 或文本文件')
+        const note: GroupMessage = { id: deps.newId('msg'), chatId: chat.id, seq: chat.nextMessageSeq, type: 'user', content: raw, ...(noteAttachments ? { attachments: noteAttachments } : {}), discussionNoteOf: chat.discussion.topicMessageId, targetRoleIds: [], createdAt: timestamp, status: 'received' }
         store.messagesById[note.id] = note
         chat.messageIds.push(note.id)
         chat.nextMessageSeq += 1

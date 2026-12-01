@@ -101,7 +101,7 @@ export function discussionTranscript(store: OpenTeamStore, chat: GroupChat, topi
   for (const id of chat.messageIds) {
     const message = store.messagesById[id]
     if (!message || message.seq <= topic.seq) continue
-    if (message.type === 'user' && message.discussionNoteOf === topicId && message.content.trim()) {
+    if (message.type === 'user' && message.discussionNoteOf === topicId && (message.content.trim() || message.attachments?.length)) {
       entries.push({ message, kind: 'note' })
       continue
     }
@@ -140,7 +140,7 @@ export function buildDiscussionTurnPrompt(input: {
   const transcript = discussionTranscript(input.store, input.chat, topic.id)
     .filter(entry => entry.message.seq < input.request.seq)
     .map(entry => entry.kind === 'note'
-      ? `${en ? '[User adds]' : '【用户补充】'}\n${entry.message.content}`
+      ? [`${en ? '[User adds]' : '【用户补充】'}\n${entry.message.content}`, formatAttachedFilesForPrompt(entry.message, en ? 'en' : 'zh-CN')].filter(Boolean).join('\n\n')
       : `${en ? `[${entry.message.roleName ?? 'Member'}]` : `【${entry.message.roleName ?? '成员'}】`}\n${entry.message.content}`)
   const transcriptText = trimFromStart(transcript.join('\n\n'), DISCUSSION_MAX_TRANSCRIPT_CHARS, en)
   const turnLabel = `${input.request.discussionTurn ?? 1}/${run?.maxTurns ?? '?'}`

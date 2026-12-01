@@ -2333,8 +2333,11 @@ describe('background message handlers', () => {
     project().toolAllowedKinds = { 'role-1': ['read'] }
 
     // The answer goes in through the message box, as a note for the coordinator.
-    await route('GROUP_MESSAGE_SEND').handler({ type: 'GROUP_MESSAGE_SEND', chatId: 'chat-1', raw: '@all 预算 5 万' }, {})
-    expect(Object.values(currentStore.messagesById).find(message => message.projectNoteOf)).toMatchObject({ content: '@all 预算 5 万', targetRoleIds: [] })
+    // A web page or a file may go with it; a picture may not, as when the project started.
+    await expect(route('GROUP_MESSAGE_SEND').handler({ type: 'GROUP_MESSAGE_SEND', chatId: 'chat-1', raw: '看图', uploads: [{ kind: 'image', fileName: 'a.png', mimeType: 'image/png', data: 'iVBORw0KGgo=' }] }, {}))
+      .rejects.toThrow('项目进行中，补充的消息暂不支持图片，可以附上网页、PDF、Word 或文本文件')
+    await route('GROUP_MESSAGE_SEND').handler({ type: 'GROUP_MESSAGE_SEND', chatId: 'chat-1', raw: '@all 预算 5 万', uploads: [{ kind: 'text', fileName: '预算说明.md', mimeType: 'text/markdown', text: '预算上限五万元。' }] }, {})
+    expect(Object.values(currentStore.messagesById).find(message => message.projectNoteOf)).toMatchObject({ content: '@all 预算 5 万', targetRoleIds: [], attachments: [{ type: 'file', fileName: '预算说明.md', text: '预算上限五万元。' }] })
     await vi.waitFor(() => expect(project().status).toBe('done'))
     expect(project().runAllowedRoleIds).toBeUndefined()
     expect(project().toolAllowedKinds).toBeUndefined()

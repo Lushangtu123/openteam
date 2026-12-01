@@ -212,12 +212,13 @@ function goalBlock(input: ProjectPromptInput, en: boolean): string {
   ].filter(Boolean).join('\n\n')
 }
 
-// What the user added while the project ran (answers to questions, change requests).
+// What the user added while the project ran (answers to questions, change requests), with what
+// they attached to it (a web page, a file).
 function notesBlock(input: ProjectPromptInput, en: boolean): string {
   const notes = input.chat.messageIds
     .map(id => input.store.messagesById[id])
-    .filter((message): message is GroupMessage => Boolean(message && message.projectNoteOf === input.project.goalMessageId && message.content.trim()))
-    .map(message => `- ${message.content.trim()}`)
+    .filter((message): message is GroupMessage => Boolean(message && message.projectNoteOf === input.project.goalMessageId && (message.content.trim() || message.attachments?.length)))
+    .map(message => [`- ${message.content.trim()}`, formatAttachedFilesForPrompt(message, en ? 'en' : 'zh-CN')].filter(Boolean).join('\n'))
   return notes.length ? `${en ? 'The user added:' : '用户的补充和回答：'}\n${notes.join('\n')}` : ''
 }
 

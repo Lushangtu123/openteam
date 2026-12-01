@@ -124,6 +124,20 @@ describe('project prompts', () => {
     expect(prompt).toContain('```json\n{"tasks":[')
   })
 
+  it('passes on what the user attached to a note: a web page, a file, also with no words', () => {
+    const { store, chat, add } = setup()
+    chat.project = project([])
+    const page = { id: 'f2', type: 'file' as const, status: 'ready' as const, fileName: '竞品介绍.md', mimeType: 'text/markdown', size: 20, text: '竞品的定价是每月 30 元。' }
+    add({ id: 'note', type: 'user', content: '参考这个网页', projectNoteOf: 'goal', attachments: [page] })
+    add({ id: 'bare', type: 'user', content: '', projectNoteOf: 'goal', attachments: [{ ...page, id: 'f3', fileName: '用户访谈.txt', text: '用户最在意提醒太频繁。' }] })
+    const request = add({ id: 'r1', type: 'user', content: '', projectRequest: { kind: 'plan' } })
+    const prompt = buildProjectPrompt({ store, chat, project: chat.project, request, role: store.rolesById.c, language: 'zh-CN' })
+    expect(prompt).toContain('用户的补充和回答：\n- 参考这个网页\n附件 竞品介绍.md：')
+    expect(prompt).toContain('竞品的定价是每月 30 元。')
+    expect(prompt).toContain('附件 用户访谈.txt：')
+    expect(prompt).toContain('用户最在意提醒太频繁。')
+  })
+
   it('gives a member its task, the results it builds on, the feedback, and the closing lines to write', () => {
     const { store, chat, add } = setup()
     add({ id: 'res1', type: 'assistant', content: '技术方案全文', roleId: 'a', roleName: '架构师', sourceMessageId: 'x' })
