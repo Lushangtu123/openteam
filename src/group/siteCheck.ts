@@ -145,9 +145,12 @@ function attempt(messages: GroupMessage[], role: GroupRole, question: GroupMessa
   const askedAt = question.createdAt
   const reply = messages.filter(message => message.type === 'assistant' && message.roleId === role.id && message.sourceMessageId === question.id).slice(-1)[0]
   const replied = reply ? { repliedAt: reply.createdAt } : {}
-  // What the reply says outranks what the page last reported. A reply whose page went before any
-  // of it was read holds only OpenTeam's note about that.
-  if (reply?.status === 'received' && textReadBeforeInterruption(reply.content).trim()) return { askedAt, outcome: 'ok', ...replied }
+  // What the reply says outranks what the page last reported. A reply whose page went before its
+  // answer was read holds OpenTeam's note about that, after what was read: nothing, or a site's
+  // "Thinking" label. Cut off, it counts once the OK was read; a finished reply counts as it is.
+  const read = reply?.status === 'received' ? textReadBeforeInterruption(reply.content) : ''
+  const cutOff = reply?.status === 'received' && read !== reply.content
+  if (reply?.status === 'received' && read.trim() && (!cutOff || /\bok\b/i.test(read))) return { askedAt, outcome: 'ok', ...replied }
   if (reply?.status === 'received' && reply.content.trim()) return { askedAt, outcome: 'failed', detail: '回复没读完，成员页面就关闭或重新加载了', ...replied }
   if (reply?.status === 'error') {
     const detail = failureReason(reply.content)

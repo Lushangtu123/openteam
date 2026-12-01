@@ -6,11 +6,11 @@ import type { GroupChat, GroupMessage, GroupRole, MemoryItem, MemoryKind, Messag
 
 // Memory goes with what a member is asked to do: a message from the user, a discussion turn, a
 // project task, a workflow's work node. It stays out of requests that must answer in a set form
-// about what others wrote (a round's summary, a review, a project's plan and checks) and out of a
-// team's invitations.
+// about what others wrote (a round's summary, a review, a project's plan and checks), out of a
+// team's invitations, and out of a 网站自检's question, which asks for OK and nothing else.
 export function wantsMemory(chat: GroupChat, message: GroupMessage): boolean {
   if (chat.memoryDisabled || message.type !== 'user') return false
-  if (message.roundSummaryOf || message.crossReviewOf) return false
+  if (message.roundSummaryOf || message.crossReviewOf || message.siteCheckQuestion) return false
   if (message.projectRequest && message.projectRequest.kind !== 'task') return false
   if (message.orchestrationKind && message.orchestrationKind !== 'role') return false
   if (chat.teamFormation?.invitationIds.includes(message.id)) return false

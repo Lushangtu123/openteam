@@ -154,6 +154,18 @@ describe('what a check cannot vouch for', () => {
     expect(results[1].outcome).toBe('ok')
   })
 
+  it('does not take a cut-off reply that showed only the site\'s thinking label as working', () => {
+    const notice = '⚠️ 这条回复还没有读完，成员页面就关闭或重新加载了（OpenTeam 页面被关闭或刷新，或浏览器被关闭）。站点上可能已经写完。\n\n可以点击下方的重新同步完整回复按钮把它读回来。'
+    const { store, chat, reply } = checkStore(['grok', 'qwen', 'kimi'])
+    reply('grok', 'received', `Thinking\n\n${notice}`)
+    reply('qwen', 'received', `Thinking completed\n\n${notice}`)
+    // A finished reply is what the site gave, whatever its words.
+    reply('kimi', 'received', 'Thinking completed\n好的')
+    const results = siteCheckResults(store, chat, START + 5000)
+    expect(results.map(result => [result.site, result.outcome])).toEqual([['grok', 'failed'], ['qwen', 'failed'], ['kimi', 'ok']])
+    expect(results[0].detail).toBe('回复没读完，成员页面就关闭或重新加载了')
+  })
+
   it('says a site that failed while the OpenTeam page was hidden was not checked, rather than blaming it', () => {
     const { store, chat, reply, health } = checkStore(['gemini', 'deepseek', 'kimi', 'claude', 'grok'])
     reply('gemini', 'error', '回复失败：RESPONSE_NOT_FOUND')

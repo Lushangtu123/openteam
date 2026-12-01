@@ -1735,6 +1735,8 @@ describe('background message handlers', () => {
   it('sends a site check\'s question as it is: no 要点 form, and no summary or review after the round', async () => {
     vi.resetModules()
     const startingStore = createStoreWithTwoApiRoles()
+    // Memory proposals on: an ordinary question would carry the 记忆提议 instruction.
+    startingStore.settings.memoryProposals = true
     let currentStore = structuredClone(startingStore)
     vi.doMock('./storeAccess', async importOriginal => {
       const actual = await importOriginal<typeof import('./storeAccess')>()
@@ -1769,6 +1771,7 @@ describe('background message handlers', () => {
     // Outside a check group the mark is not taken.
     await send.handler({ type: 'GROUP_MESSAGE_SEND', chatId: 'chat-1', raw: '@all 只回复 OK', siteCheckQuestion: true }, {})
     expect(currentStore.messagesById['msg-1'].siteCheckQuestion).toBeUndefined()
+    expect(complete.mock.calls[0][0].prompt).toContain('记忆提议')
     await vi.waitFor(() => expect(Object.values(currentStore.messagesById).some(message => message.roundSummaryOf === 'msg-1')).toBe(true))
     // The two answers and the summary.
     await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(3))
@@ -1781,6 +1784,7 @@ describe('background message handlers', () => {
     // The two members answer, and that is all.
     expect(complete.mock.calls.length - before).toBe(2)
     expect(complete.mock.calls.slice(before).map(([input]) => input.prompt).join('\n')).not.toContain('**要点**')
+    expect(complete.mock.calls.slice(before).map(([input]) => input.prompt).join('\n')).not.toContain('记忆提议')
     expect(Object.values(currentStore.messagesById).some(message => message.roundSummaryOf === sent.message.id || message.crossReviewOf === sent.message.id)).toBe(false)
   })
 

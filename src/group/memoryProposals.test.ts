@@ -76,6 +76,7 @@ describe('which requests ask for proposals', () => {
     expect(wantsMemoryProposals(store.settings, chat, request)).toBe(true)
     expect(wantsMemoryProposals({}, chat, request)).toBe(false)
     expect(wantsMemoryProposals(store.settings, { ...chat, memoryDisabled: true }, request)).toBe(false)
+    expect(wantsMemoryProposals(store.settings, chat, { ...request, siteCheckQuestion: true })).toBe(false)
     // A round's summary answers in a set form.
     expect(wantsMemoryProposals(store.settings, chat, { ...request, roundSummaryOf: 'm0' })).toBe(false)
   })

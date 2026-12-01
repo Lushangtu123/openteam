@@ -38,6 +38,8 @@ describe('memory in a member\'s prompt', () => {
     expect(wantsMemory(chat, message({ orchestrationKind: 'role' }))).toBe(true)
 
     expect(wantsMemory(chat, message({ roundSummaryOf: 'q0' }))).toBe(false)
+    // A site check asks for OK and nothing else: no memory, and no 记忆提议 instruction with it.
+    expect(wantsMemory(chat, message({ siteCheckQuestion: true }))).toBe(false)
     expect(wantsMemory(chat, message({ crossReviewOf: 'q0' }))).toBe(false)
     expect(wantsMemory(chat, message({ projectRequest: { kind: 'plan' } }))).toBe(false)
     expect(wantsMemory(chat, message({ projectRequest: { kind: 'review' } }))).toBe(false)
