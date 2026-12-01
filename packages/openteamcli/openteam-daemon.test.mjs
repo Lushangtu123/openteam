@@ -649,7 +649,9 @@ describe('the daemon process', () => {
     const home = mkdtempSync(join(tmpdir(), 'ot-daemon-home-'))
     const folder = join(home, 'Open Team')
     mkdirSync(folder)
-    for (const file of ['openteam-daemon.mjs', 'acp-stdio.mjs', 'daemon-log.mjs']) {
+    // The scripts the package publishes, so one the daemon needs and the package leaves out fails here.
+    const published = JSON.parse(readFileSync(fileURLToPath(new URL('./package.json', import.meta.url)), 'utf8')).files.filter(file => file.endsWith('.mjs'))
+    for (const file of published) {
       copyFileSync(fileURLToPath(new URL(`./${file}`, import.meta.url)), join(folder, file))
     }
     const run = port => spawn(process.execPath, [join(folder, 'openteam-daemon.mjs'), `--port=${port}`], { env: { ...process.env, HOME: home }, stdio: ['ignore', 'ignore', 'pipe'] })

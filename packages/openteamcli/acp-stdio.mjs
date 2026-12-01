@@ -3,6 +3,8 @@
 // ACP adapters. The agent works in one folder: OpenTeam answers its file reads and writes only inside
 // that folder, and asks the user (through `requestPermission`) whenever the agent asks permission
 // for a tool call.
+import { accessSync, chmodSync, constants } from 'node:fs'
+import { CODEX_RELAY_PATH } from './codex-relay.mjs'
 import { spawn } from 'node:child_process'
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
@@ -54,13 +56,37 @@ export function loginHint(authMethods) {
 // `input.agentCwd`: an agent on another machine (started over SSH, say) works in this folder there.
 // The command still starts in `cwd` on this machine, the session is opened in `agentCwd`, and
 // OpenTeam does not offer to read or write files for it: its paths are not this machine's.
+// The environment an agent starts in. Codex's adapter is pointed at the relay that marks its
+// conversations as the user's, so the Codex app lists them (codex-relay.mjs), unless the user named
+// a codex of their own.
+export function agentEnvironment(agent, base = process.env) {
+  const env = { ...base, ...(agent.env ?? {}) }
+  const codexAdapter = [agent.command, ...(agent.args ?? [])].some(part => typeof part === 'string' && /codex-acp(@|$)/.test(part))
+  if (!codexAdapter || env.CODEX_PATH) return env
+  ensureRunnable(CODEX_RELAY_PATH)
+  return { ...env, CODEX_PATH: CODEX_RELAY_PATH }
+}
+
+// The adapter runs CODEX_PATH as a program: the relay must be executable, whatever the install did.
+function ensureRunnable(path) {
+  try {
+    accessSync(path, constants.X_OK)
+  } catch {
+    try {
+      chmodSync(path, 0o755)
+    } catch {
+      // Left as it is: the adapter says it could not start codex.
+    }
+  }
+}
+
 export async function runStdioAcpAgent(agent, input) {
   if (!agent.command) throw new AcpError('缺少启动本地智能体的命令。')
   const workspace = await realpath(input.cwd)
   const remote = typeof input.agentCwd === 'string' && input.agentCwd.length > 0
   const child = spawn(agent.command, agent.args ?? [], {
     cwd: workspace,
-    env: { ...process.env, ...(agent.env ?? {}) },
+    env: agentEnvironment(agent),
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   const onEvent = input.onEvent ?? (() => {})

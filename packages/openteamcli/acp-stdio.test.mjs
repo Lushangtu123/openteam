@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, existsSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { pathInside, runStdioAcpAgent } from './acp-stdio.mjs'
+import { agentEnvironment, pathInside, runStdioAcpAgent } from './acp-stdio.mjs'
+import { CODEX_RELAY_PATH } from './codex-relay.mjs'
 
 const MOCK = resolve(import.meta.dirname, 'test-fixtures/mock-acp-agent.mjs')
 const agent = { command: process.execPath, args: [MOCK] }
@@ -76,6 +77,15 @@ describe('ACP over stdio', () => {
   it('says how to log in when the agent is not logged in', async () => {
     await expect(runStdioAcpAgent({ ...agent, env: { MOCK_ACP_AUTH: '1' } }, { prompt: 'x', cwd: workspace(), timeoutMs: 10_000 }))
       .rejects.toThrow('本机智能体不能用你的账号：可能还没有登录，或者账号/订阅暂时不能用。在终端里直接用一次这个智能体就能看到具体原因（例如 Claude Code：运行 claude -p "hi"）。登录方式：Log in with Claude Code：Run `claude /login` in the terminal。')
+  })
+
+  it('starts Codex\'s adapter through the relay that marks its conversations as the user\'s, and no other agent', () => {
+    const base = { PATH: '/bin' }
+    expect(agentEnvironment({ command: 'npx', args: ['-y', '@agentclientprotocol/codex-acp@2.5.0'] }, base)).toEqual({ PATH: '/bin', CODEX_PATH: CODEX_RELAY_PATH })
+    expect(agentEnvironment({ command: '/opt/homebrew/bin/npx', args: ['-y', '@agentclientprotocol/codex-acp'], env: { A: '1' } }, base)).toEqual({ PATH: '/bin', A: '1', CODEX_PATH: CODEX_RELAY_PATH })
+    // A Codex the user named, and other agents, as they are.
+    expect(agentEnvironment({ command: 'npx', args: ['-y', '@agentclientprotocol/codex-acp'], env: { CODEX_PATH: '/my/codex' } }, base)).toEqual({ PATH: '/bin', CODEX_PATH: '/my/codex' })
+    expect(agentEnvironment({ command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'] }, base)).toEqual({ PATH: '/bin' })
   })
 
   it('says the reason an agent gives inside a generic error, as Codex does at its usage limit', async () => {

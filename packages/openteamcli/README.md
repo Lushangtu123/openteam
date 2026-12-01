@@ -188,5 +188,5 @@ openteamcli agent list
 openteamcli agent remove claude-code
 ```
 
-Presets: `claude-code`, `codex`, `gemini`; or `--id <id> --name <name> --command "<command and arguments>"`. The agent can read and write only inside the `--cwd` folders, and OpenTeam asks you before each run and for each permission the agent requests. See `docs/ACP.md` in the OpenTeam repository.
+Presets: `claude-code`, `codex`, `gemini`; or `--id <id> --name <name> --command "<command and arguments>"`. The agent can read and write only inside the `--cwd` folders, and OpenTeam asks you before each run and for each permission the agent requests. Codex's conversations show in the Codex app, so you can look at a Codex member's work there and go on with it: the daemon starts its adapter through a small relay (`codex-relay.mjs`) that marks each conversation as the user's, which the adapter does not do (set `CODEX_PATH` in the agent's `--env` to use a codex of your own instead). See `docs/ACP.md` in the OpenTeam repository.
 
