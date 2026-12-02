@@ -6,6 +6,7 @@
 // in the reply, naming the tool, and stops at the agent's 运行时限 (src/shared/localAgentLimits.ts).
 import { normalizeLanguage } from '../shared/i18n'
 import type { ControlHttpResult, ExtensionRequest, LocalAgentEvent } from '../shared/localControlProtocol'
+import type { LocalAgentConversation } from '../group/types'
 import type { ExternalModelCompletionInput } from './externalModelClient'
 import { DEFAULT_RUN_LIMIT_MINUTES, STALL_NOTICE_MS, STALL_REPEAT_MS } from '../shared/localAgentLimits'
 import type { LocalAgentApprovals } from './localAgentApprovals'
@@ -29,8 +30,14 @@ export interface LocalAgentClientDependencies {
   // The group's name, for the title of the run: an agent that keeps each run as a conversation of
   // its own (Antigravity) shows it in its app.
   getChatName?(chatId: string): Promise<string | undefined>
-  now?(): number
+  // The member's conversation in its agent's app, kept with the member (GroupRole.localAgentConversation).
+  conversations?: {
+    get(context: RunContext): Promise<LocalAgentConversation | undefined>
+    save(context: RunContext, conversation: LocalAgentConversation): Promise<void>
+  }
 }
+
+type RunContext = NonNullable<ExternalModelCompletionInput['context']>
 
 const PROMPT_PREVIEW_CHARS = 6000
 // The card's own option, next to the agent's: let this kind through for the rest of the project.
@@ -39,13 +46,10 @@ const PROJECT_TOOLS_OPTION = 'openteam-allow-project-tools'
 export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
   const workspaces = deps.workspaces ?? createWorkspaceQueue()
 
-  // 「OpenTeam · 群名 · 成员 · 12-01 14:05」, in local time.
+  // 「OpenTeam · 群名 · 成员」: the member's tasks go on in one conversation.
   async function runTitle(chatId: string, who: string): Promise<string> {
     const group = await deps.getChatName?.(chatId).catch(() => undefined)
-    const at = new Date(deps.now?.() ?? Date.now())
-    const two = (value: number) => String(value).padStart(2, '0')
-    const time = `${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`
-    return ['OpenTeam', group, who, time].filter(Boolean).join(' · ')
+    return ['OpenTeam', group, who].filter(Boolean).join(' · ')
   }
 
   async function* stream(input: ExternalModelCompletionInput): AsyncIterable<string> {
@@ -99,7 +103,17 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
     const startedAt = Date.now()
     const stoppedAtLimit = en ? `Stopped at its run time limit (${limitMinutes} min).` : `到了运行时限（${limitMinutes} 分钟），已停止这次运行。`
     const title = await runTitle(context.chatId, who)
-    const started = await deps.control.request('agent.run', { agentId: model.localAgentId, prompt: input.prompt, cwd: model.workspace, timeoutMs: limitMinutes * 60_000, title })
+    // The member's conversation from its earlier tasks, if it was with this agent in this folder.
+    const agentId = model.localAgentId!
+    const saved = await deps.conversations?.get(context).catch(() => undefined)
+    const conversationId = saved && saved.agentId === agentId && saved.workspace === model.workspace ? saved.conversationId : undefined
+    let keptConversationId = conversationId
+    const keepConversation = (id: string | undefined) => {
+      if (!id || id === keptConversationId) return
+      keptConversationId = id
+      void deps.conversations?.save(context, { agentId, workspace: model.workspace, conversationId: id }).catch(() => {})
+    }
+    const started = await deps.control.request('agent.run', { agentId, prompt: input.prompt, cwd: model.workspace, timeoutMs: limitMinutes * 60_000, title, ...(conversationId ? { conversationId } : {}) })
     if (!started.ok) throw new Error([started.error?.message ?? '本机智能体没有启动', started.error?.hint].filter(Boolean).join(' '))
     const runId = (started.data as { runId?: unknown } | undefined)?.runId
     if (typeof runId !== 'string') throw new Error('本机智能体没有启动')
@@ -141,6 +155,9 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
         else if (title) openTools.set(event.id, title)
       }
       switch (event.kind) {
+        case 'started':
+          keepConversation(event.conversationId)
+          return
         case 'text':
           wroteText = true
           push(event.text)
@@ -160,6 +177,7 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
           void answerPermission(runId, event)
           return
         case 'done':
+          keepConversation(event.conversationId)
           // Stopped without the user asking: at the run time limit (a daemon before CLI 0.6.1 ends
           // such a run as done, cancelled), or by the agent itself.
           if (event.stopReason === 'cancelled' && !signal?.aborted) {

@@ -957,6 +957,7 @@ describe('background group chat experience handlers', () => {
       avatarColor: '#123456',
       contextCursor: 3,
       geminiConversationId: 'conversation-1',
+      localAgentConversation: { agentId: 'antigravity', workspace: '/w', conversationId: 'ag-1' },
       geminiConversationUrl: 'https://gemini.google.com/app/conversation-1',
       lastPromptMessageId: 'msg-1',
       lastReplyAt: 20,
@@ -1004,6 +1005,7 @@ describe('background group chat experience handlers', () => {
     })
     expect(copiedReporter.id).not.toBe('role-1')
     expect(copiedReporter.geminiConversationId).toBeUndefined()
+    expect(copiedReporter.localAgentConversation).toBeUndefined()
     expect(copiedReporter.geminiConversationUrl).toBeUndefined()
     expect(copiedReporter.lastPromptMessageId).toBeUndefined()
     expect(copiedReporter.lastReplyAt).toBeUndefined()
@@ -1343,6 +1345,7 @@ describe('background group chat experience handlers', () => {
       contextCursor: 1,
       geminiConversationUrl: 'https://gemini.google.com/app/abc',
       geminiConversationId: 'abc',
+      localAgentConversation: { agentId: 'antigravity', workspace: '/w', conversationId: 'ag-1' },
     })
     store.messagesById['msg-1'] = {
       id: 'msg-1',
@@ -1367,6 +1370,7 @@ describe('background group chat experience handlers', () => {
     expect(result.store.rolesById['role-1']).toMatchObject({ status: 'loading', contextCursor: 0 })
     expect(result.store.rolesById['role-1'].geminiConversationUrl).toBeUndefined()
     expect(result.store.rolesById['role-1'].geminiConversationId).toBeUndefined()
+    expect(result.store.rolesById['role-1'].localAgentConversation).toBeUndefined()
   })
 
   it('closes a chat by clearing runtime bindings while keeping the chat data', async () => {

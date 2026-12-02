@@ -1,6 +1,8 @@
 // Runs one task on Antigravity, Google's agent app, through the local server the running app opens
-// on 127.0.0.1. Each task is a new Antigravity conversation in the member's folder, titled after the
-// group and the member, so its work can be looked at, and gone on with, in the Antigravity app.
+// on 127.0.0.1. A member's tasks in a group go into one Antigravity conversation in its folder,
+// titled after the group and the member (OpenTeam keeps its id with the member and passes it back;
+// one Antigravity no longer has starts a new one), so its work can be looked at, and gone on with,
+// in the Antigravity app.
 // Antigravity works by its own settings (which commands run by themselves, which need the user's
 // approval); an approval it waits for is answered in the Antigravity app, and the reply says so.
 //
@@ -18,9 +20,15 @@ const POLL_MS = 500
 const REQUEST_TIMEOUT_MS = 30_000
 const TITLE_CHARS = 120
 const DETAIL_CHARS = 200
+const BUSY_TITLE = '等 Antigravity 里这段对话正在做的事做完'
 const NOT_RUNNING = '请先打开 Antigravity 应用：OpenTeam 通过正在运行的 Antigravity 让它干活。'
 
-export class AntigravityError extends Error {}
+export class AntigravityError extends Error {
+  constructor(message, status) {
+    super(message)
+    this.status = status
+  }
+}
 
 // The running Antigravity's server: its port and token, from the newest file of a live app.
 export function findAntigravity(hubFolder = ANTIGRAVITY_HUB_FOLDER) {
@@ -64,6 +72,8 @@ export async function runAntigravityAgent(agent, input, options = {}) {
   const title = (typeof input.title === 'string' && input.title.trim() ? input.title.trim() : `OpenTeam · ${agent.name ?? 'Antigravity'}`).slice(0, TITLE_CHARS)
 
   let cascadeId
+  // Only a run OpenTeam began is stopped: not what the user does in that conversation in Antigravity.
+  let sent = false
   let timedOut = false
   const stop = new AbortController()
   const timer = setTimeout(() => {
@@ -99,7 +109,7 @@ export async function runAntigravityAgent(agent, input, options = {}) {
       json = undefined
     }
     if (!response.ok || json === undefined) {
-      throw new AntigravityError(`Antigravity 拒绝了请求（${method}，${response.status}）：${String(json?.message ?? text).slice(0, 300)}`)
+      throw new AntigravityError(`Antigravity 拒绝了请求（${method}，${response.status}）：${String(json?.message ?? text).slice(0, 300)}`, response.status)
     }
     return json
   }
@@ -107,24 +117,61 @@ export async function runAntigravityAgent(agent, input, options = {}) {
     if (!stop.signal.aborted) return undefined
     return new AntigravityError(timedOut ? '本地智能体运行超时。' : '本地智能体运行已取消。')
   }
+  // The saved conversation as Antigravity has it now; nothing when Antigravity no longer has it.
+  const savedConversation = async id => {
+    try {
+      const trajectory = await call('GetCascadeTrajectory', { cascadeId: id })
+      return Array.isArray(trajectory?.trajectory?.steps) ? trajectory : undefined
+    } catch (error) {
+      if (error instanceof AntigravityError && error.status === 404) return undefined
+      throw error
+    }
+  }
+  // Waits while the conversation is busy (the user working in it in Antigravity); its step count then.
+  const untilIdle = async trajectory => {
+    let waited = false
+    for (;;) {
+      if (trajectory?.status === 'CASCADE_RUN_STATUS_IDLE') break
+      if (!waited) onEvent({ kind: 'tool', id: 'busy', title: BUSY_TITLE, toolKind: 'other', status: 'pending' })
+      waited = true
+      await pause(pollMs, stop.signal)
+      const stoppedNow = stopped()
+      if (stoppedNow) throw stoppedNow
+      trajectory = await call('GetCascadeTrajectory', { cascadeId })
+    }
+    if (waited) onEvent({ kind: 'tool', id: 'busy', title: BUSY_TITLE, toolKind: 'other', status: 'completed' })
+    return Array.isArray(trajectory?.trajectory?.steps) ? trajectory.trajectory.steps.length : 0
+  }
 
   try {
     const model = await chooseModel(agent, call)
-    const started = await call('StartCascade', {
-      source: 'CORTEX_TRAJECTORY_SOURCE_AGENT_API',
-      trajectoryType: 'CORTEX_TRAJECTORY_TYPE_CASCADE',
-      interactionMode: 'INTERACTION_MODE_INTERACTIVE',
-      workspaceUris: [pathToFileURL(workspace).href],
-      tags: ['openteam'],
-    })
-    cascadeId = typeof started?.cascadeId === 'string' ? started.cascadeId : undefined
-    if (!cascadeId) throw new AntigravityError('Antigravity 没有开始对话。')
-    // The title is a help, not the task: a refusal does not stop the run.
-    const setTitle = () => call('UpdateConversationAnnotations', { cascadeId, annotations: { title } }).catch(() => {})
-    await setTitle()
-    onEvent({ kind: 'started', conversationId: cascadeId })
+    // The member's conversation from its earlier tasks, if Antigravity still has it.
+    const earlier = typeof input.conversationId === 'string' && input.conversationId ? await savedConversation(input.conversationId) : undefined
+    let setTitle = async () => {}
+    let base = 0
+    if (earlier) {
+      cascadeId = input.conversationId
+      onEvent({ kind: 'started', conversationId: cascadeId, continued: true })
+      base = await untilIdle(earlier)
+    } else {
+      const started = await call('StartCascade', {
+        source: 'CORTEX_TRAJECTORY_SOURCE_AGENT_API',
+        trajectoryType: 'CORTEX_TRAJECTORY_TYPE_CASCADE',
+        interactionMode: 'INTERACTION_MODE_INTERACTIVE',
+        workspaceUris: [pathToFileURL(workspace).href],
+        tags: ['openteam'],
+      })
+      cascadeId = typeof started?.cascadeId === 'string' ? started.cascadeId : undefined
+      if (!cascadeId) throw new AntigravityError('Antigravity 没有开始对话。')
+      // The title is a help, not the task: a refusal does not stop the run. A conversation gone on
+      // with keeps the title it has, which the user may have changed.
+      setTitle = () => call('UpdateConversationAnnotations', { cascadeId, annotations: { title } }).catch(() => {})
+      await setTitle()
+      onEvent({ kind: 'started', conversationId: cascadeId })
+    }
     const stoppedEarly = stopped()
     if (stoppedEarly) throw stoppedEarly
+    sent = true
     await call('SendUserCascadeMessage', {
       cascadeId,
       cascadeConfig: { plannerConfig: { requestedModel: { model }, planModel: model } },
@@ -134,7 +181,8 @@ export async function runAntigravityAgent(agent, input, options = {}) {
     const follow = createFollower(workspace, onEvent)
     for (;;) {
       const trajectory = await call('GetCascadeTrajectory', { cascadeId })
-      const steps = Array.isArray(trajectory?.trajectory?.steps) ? trajectory.trajectory.steps : []
+      // This task's steps: from its message on.
+      const steps = (Array.isArray(trajectory?.trajectory?.steps) ? trajectory.trajectory.steps : []).slice(base)
       follow(steps)
       const idle = trajectory?.status === 'CASCADE_RUN_STATUS_IDLE'
       // Right after the message is sent the run has not begun yet: idle, with the message alone.
@@ -152,7 +200,7 @@ export async function runAntigravityAgent(agent, input, options = {}) {
     await setTitle()
     return { output, stopReason: 'end_turn', conversationId: cascadeId }
   } catch (error) {
-    if (stop.signal.aborted && cascadeId) await call('CancelCascadeInvocation', { cascadeId }).catch(() => {})
+    if (stop.signal.aborted && cascadeId && sent) await call('CancelCascadeInvocation', { cascadeId }).catch(() => {})
     throw stopped() ?? error
   } finally {
     clearTimeout(timer)

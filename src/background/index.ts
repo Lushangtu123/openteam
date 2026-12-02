@@ -141,6 +141,18 @@ const localAgentClient = createLocalAgentClient({
   projectRuns: createProjectRunGrants({ loadStore, mutateStore, broadcastStoreUpdated: store => broadcastStoreUpdated(store), log }),
   getLanguage: () => cachedLanguage,
   getChatName: async chatId => (await loadStore()).chatsById[chatId]?.name,
+  conversations: {
+    get: async context => {
+      const role = (await loadStore()).rolesById[context.roleId]
+      return role?.chatId === context.chatId ? role.localAgentConversation : undefined
+    },
+    save: async (context, conversation) => {
+      await mutateStore(store => {
+        const role = store.rolesById[context.roleId]
+        if (role?.chatId === context.chatId) role.localAgentConversation = conversation
+      })
+    },
+  },
 })
 let cachedLanguage: unknown
 // API models answer directly; a local agent runs through the daemon, only as a group member.

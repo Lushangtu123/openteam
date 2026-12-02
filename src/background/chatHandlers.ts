@@ -286,6 +286,8 @@ export function createChatHandlers(deps: ChatHandlersDependencies): BackgroundMe
         forgetMemorySent(role)
         forgetLibrarySent(role)
         forgetHandbookSent(role)
+        // A local agent's conversation in its app starts over too.
+        delete role.localAgentConversation
         role.updatedAt = timestamp
         delete role.geminiConversationId
         delete role.geminiConversationUrl

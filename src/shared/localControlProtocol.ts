@@ -76,13 +76,14 @@ export interface ExtensionRequest {
 
 // Progress of a local agent run, as the daemon streams it.
 export type LocalAgentEvent =
-  | { kind: 'started' }
+  // The agent's own conversation the run is in (Antigravity), and whether it went on in an earlier one.
+  | { kind: 'started'; conversationId?: string; continued?: boolean }
   | { kind: 'text'; text: string }
   | { kind: 'tool'; id: string; title: string; toolKind?: string; status: string }
   | { kind: 'plan'; entries: Array<{ content: string; status: string }> }
   | { kind: 'file'; action: 'read' | 'write'; path: string }
   | { kind: 'permission'; permissionId: string; title: string; toolKind?: string; options: Array<{ optionId: string; name: string; kind: string }> }
-  | { kind: 'done'; output: string; stopReason?: string }
+  | { kind: 'done'; output: string; stopReason?: string; conversationId?: string }
   | { kind: 'error' | 'cancelled'; message: string }
 
 export interface LocalAgentInfo {

@@ -57,6 +57,66 @@ describe('Antigravity', () => {
     ])
   })
 
+  it('goes on in the conversation OpenTeam saved for the member: no new one, its own title kept, only this answer read', async () => {
+    const before = [userInput('上次的任务'), answer('上次的回答')]
+    const ag = await standIn({
+      existing: { id: 'old-1', steps: before },
+      snapshots: [
+        ['IDLE', [...before, userInput('这次')]],
+        ['RUNNING', [...before, userInput('这次'), command('ls', 'CORTEX_STEP_STATUS_RUNNING')]],
+        ['IDLE', [...before, userInput('这次'), command('ls'), answer('这次的回答')]],
+      ],
+    })
+    const events = []
+    const result = await runAntigravityAgent(agent, { prompt: '这次', cwd: folder('ot-ag-work-'), conversationId: 'old-1', title: 'OpenTeam · 群 · 成员', timeoutMs: 5000, onEvent: event => events.push(event) }, { hubFolder: ag.hubFolder, pollMs: 5 })
+    expect(result).toMatchObject({ output: '这次的回答', conversationId: 'old-1' })
+    expect(ag.called('StartCascade')).toEqual([])
+    expect(ag.called('UpdateConversationAnnotations')).toEqual([])
+    expect(ag.called('SendUserCascadeMessage')[0].body).toMatchObject({ cascadeId: 'old-1', items: [{ text: '这次' }] })
+    expect(events[0]).toEqual({ kind: 'started', conversationId: 'old-1', continued: true })
+    expect(events.filter(event => event.kind === 'text').map(event => event.text).join('')).toBe('这次的回答')
+    expect(events.filter(event => event.kind === 'tool').map(event => [event.title, event.status])).toEqual([['运行命令：ls', 'in_progress'], ['运行命令：ls', 'completed']])
+  })
+
+  it('waits for what the saved conversation is doing in Antigravity before sending', async () => {
+    const before = [userInput('你在 Antigravity 里问的'), answer('正在做', 'CORTEX_STEP_STATUS_GENERATING')]
+    const done = [userInput('你在 Antigravity 里问的'), answer('做完了')]
+    const ag = await standIn({ existing: { id: 'old-1', steps: before, busyPolls: 3 }, snapshots: [['IDLE', [...done, userInput('x'), answer('OK')]]] })
+    const events = []
+    await runAntigravityAgent(agent, { prompt: 'x', cwd: folder('ot-ag-work-'), conversationId: 'old-1', timeoutMs: 5000, onEvent: event => events.push(event) }, { hubFolder: ag.hubFolder, pollMs: 5 })
+    const waits = events.filter(event => event.kind === 'tool' && event.id === 'busy')
+    expect(waits.map(event => event.status)).toEqual(['pending', 'completed'])
+    expect(waits[0].title).toBe('等 Antigravity 里这段对话正在做的事做完')
+    expect(events.filter(event => event.kind === 'text').map(event => event.text).join('')).toBe('OK')
+  })
+
+  it('leaves what the user does in the saved conversation running when OpenTeam stops waiting for it', async () => {
+    const ag = await standIn({ existing: { id: 'old-1', steps: [userInput('你的'), answer('…', 'CORTEX_STEP_STATUS_GENERATING')], busyPolls: 1000 } })
+    const controller = new AbortController()
+    const running = runAntigravityAgent(agent, { prompt: 'x', cwd: folder('ot-ag-work-'), conversationId: 'old-1', timeoutMs: 10_000, signal: controller.signal }, { hubFolder: ag.hubFolder, pollMs: 5 })
+    setTimeout(() => controller.abort(), 40)
+    await expect(running).rejects.toThrow('本地智能体运行已取消。')
+    expect(ag.called('CancelCascadeInvocation')).toEqual([])
+    expect(ag.called('SendUserCascadeMessage')).toEqual([])
+  })
+
+  it('says what went wrong when Antigravity cannot read the saved conversation, rather than starting another', async () => {
+    const ag = await standIn({ existing: { id: 'old-1', steps: [], failure: 'database is locked' } })
+    await expect(runAntigravityAgent(agent, { prompt: 'x', cwd: folder('ot-ag-work-'), conversationId: 'old-1', timeoutMs: 5000 }, { hubFolder: ag.hubFolder, pollMs: 5 }))
+      .rejects.toThrow('Antigravity 拒绝了请求（GetCascadeTrajectory，500）：database is locked')
+    expect(ag.called('StartCascade')).toEqual([])
+  })
+
+  it('starts a new conversation when the saved one is gone from Antigravity', async () => {
+    const ag = await standIn({ snapshots: [['IDLE', [userInput('x'), answer('OK')]]] })
+    const events = []
+    const result = await runAntigravityAgent(agent, { prompt: 'x', cwd: folder('ot-ag-work-'), conversationId: 'deleted-1', title: 'OpenTeam · 群 · 成员', timeoutMs: 5000, onEvent: event => events.push(event) }, { hubFolder: ag.hubFolder, pollMs: 5 })
+    expect(result.conversationId).toBe('cascade-1')
+    expect(ag.called('StartCascade')).toHaveLength(1)
+    expect(events[0]).toEqual({ kind: 'started', conversationId: 'cascade-1' })
+    expect(ag.called('UpdateConversationAnnotations')[0].body.annotations.title).toBe('OpenTeam · 群 · 成员')
+  })
+
   it('uses the model the agent names, by label or by id, and refuses one it does not have', async () => {
     const ag = await standIn({ snapshots: [['IDLE', [userInput('x'), answer('OK')]]] })
     const cwd = folder('ot-ag-work-')

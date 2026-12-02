@@ -234,7 +234,7 @@ export async function createControlDaemon(options = {}) {
       const result = agent.type === 'stdio'
         ? await runStdioAcpAgent(agent, { prompt, cwd, ...agentFolder(agent, cwd), timeoutMs, signal: controller.signal })
         : agent.type === 'antigravity'
-          ? await runAntigravityAgent(agent, { prompt, cwd, title: readString(input.title), timeoutMs, signal: controller.signal }, options.antigravity)
+          ? await runAntigravityAgent(agent, { prompt, cwd, title: readString(input.title), conversationId: readString(input.conversationId), timeoutMs, signal: controller.signal }, options.antigravity)
           : await runWebSocketAgent(agent, { prompt, cwd, timeoutMs, signal: controller.signal })
       run.status = 'completed'
       run.result = result
@@ -450,7 +450,7 @@ export async function createControlDaemon(options = {}) {
     const timeoutMs = readPositiveNumber(payload.timeoutMs) ?? DEFAULT_AGENT_RUN_TIMEOUT_MS
     // Antigravity asks for its approvals in its own app (antigravity.mjs).
     const running = agent.type === 'antigravity'
-      ? runAntigravityAgent(agent, { prompt, cwd, title: readString(payload.title), timeoutMs, signal: controller.signal, onEvent: emit }, options.antigravity)
+      ? runAntigravityAgent(agent, { prompt, cwd, title: readString(payload.title), conversationId: readString(payload.conversationId), timeoutMs, signal: controller.signal, onEvent: emit }, options.antigravity)
       : runStdioAcpAgent(agent, {
           prompt,
           cwd,
@@ -477,7 +477,8 @@ export async function createControlDaemon(options = {}) {
         run.status = 'completed'
         run.output = result.output
         if (result.conversationId) run.conversationId = result.conversationId
-        emit({ kind: 'done', output: result.output, stopReason: result.stopReason })
+        // The agent's own conversation (Antigravity), for the extension to go on in it next time.
+        emit({ kind: 'done', output: result.output, stopReason: result.stopReason, ...(result.conversationId ? { conversationId: result.conversationId } : {}) })
       })
       .catch(error => {
         run.status = controller.signal.aborted ? 'cancelled' : 'failed'

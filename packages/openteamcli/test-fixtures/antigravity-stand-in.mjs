@@ -12,8 +12,11 @@ export const userInput = text => ({ type: 'CORTEX_STEP_TYPE_USER_INPUT', status:
 export const answer = (text, status = 'CORTEX_STEP_STATUS_DONE') => ({ type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status, plannerResponse: { response: text } })
 export const command = (commandLine, status = 'CORTEX_STEP_STATUS_DONE') => ({ type: 'CORTEX_STEP_TYPE_RUN_COMMAND', status, runCommand: { commandLine } })
 
-// `servers` and `folders` collect what the test cleans up.
-export async function standIn({ snapshots = [], models, servers, folders } = {}) {
+// `servers` and `folders` collect what the test cleans up. `existing` is a conversation Antigravity
+// already has ({ id, steps, busyPolls }): busy for that many polls, then idle; any other id but the
+// new one is not found.
+export async function standIn({ snapshots = [], models, existing, servers, folders } = {}) {
+  let busyPolls = existing?.busyPolls ?? 0
   const calls = []
   let polls = 0
   let sent = false
@@ -46,6 +49,7 @@ export async function standIn({ snapshots = [], models, servers, folders } = {})
           if (!json.cascadeId) return reply(400, { code: 'invalid_argument', message: 'invalid_argument: cascade_id or cascade_ids is required' })
           return reply(200, {})
         case `${LS}SendUserCascadeMessage`:
+          if (json.cascadeId !== 'cascade-1' && json.cascadeId !== existing?.id) return reply(404, { code: 'not_found', message: 'not_found: trajectory not found' })
           sent = true
           return reply(200, {})
         case `${LS}CancelCascadeInvocation`:
@@ -53,6 +57,13 @@ export async function standIn({ snapshots = [], models, servers, folders } = {})
           return reply(200, {})
         case `${LS}GetCascadeTrajectory`: {
           if (cancelled) return reply(200, { status: 'CASCADE_RUN_STATUS_IDLE', trajectory: { steps: [userInput('x'), command('sleep', 'CORTEX_STEP_STATUS_CANCELED')] } })
+          if (json.cascadeId !== 'cascade-1' && json.cascadeId !== existing?.id) return reply(404, { code: 'not_found', message: 'not_found: trajectory not found: not found' })
+          if (!sent && json.cascadeId === existing?.id && existing.failure) return reply(500, { code: 'internal', message: existing.failure })
+          if (!sent && json.cascadeId === existing?.id) {
+            const busy = busyPolls > 0
+            busyPolls -= 1
+            return reply(200, { status: busy ? 'CASCADE_RUN_STATUS_RUNNING' : 'CASCADE_RUN_STATUS_IDLE', trajectory: { steps: existing.steps } })
+          }
           if (!sent) return reply(200, { status: 'CASCADE_RUN_STATUS_IDLE', trajectory: { steps: [] } })
           const [status, steps] = snapshots[Math.min(polls, snapshots.length - 1)]
           polls += 1

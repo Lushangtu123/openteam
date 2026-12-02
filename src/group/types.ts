@@ -617,6 +617,12 @@ export interface RoleTemplate {
   updatedAt: number
 }
 
+export interface LocalAgentConversation {
+  agentId: string
+  workspace: string
+  conversationId: string
+}
+
 export interface GroupRole {
   // A local agent member waiting for the user's answer.
   pendingApproval?: PendingApproval
@@ -627,6 +633,9 @@ export interface GroupRole {
   // (src/group/teamHandbooks.ts): the handbook's id and length.
   handbookSent?: string
   handbookPending?: { messageId: string; key: string }
+  // A local agent member's conversation in its agent's own app (Antigravity), which its next task
+  // goes on in: for that agent and folder only.
+  localAgentConversation?: LocalAgentConversation
   id: string
   chatId: string
   createdBy?: 'orchestration-auto' | 'orchestration-template' | 'team-formation'

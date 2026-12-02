@@ -256,9 +256,33 @@ describe('openteam local daemon', () => {
     expect(await ask('run', 'agent.run', { agentId: 'antigravity', prompt: '列文件', cwd: workspace, title: 'OpenTeam · 群 · 成员' })).toMatchObject({ ok: true })
     await waitFor(() => events.some(event => event.kind === 'done'))
     expect(events.map(event => event.kind)).toEqual(['started', 'tool', 'tool', 'text', 'done'])
-    expect(events.at(-1)).toMatchObject({ output: '两个文件。', stopReason: 'end_turn' })
+    expect(events.at(-1)).toMatchObject({ output: '两个文件。', stopReason: 'end_turn', conversationId: 'cascade-1' })
+    expect(events[0]).toEqual({ kind: 'started', conversationId: 'cascade-1' })
     expect(ag.called('UpdateConversationAnnotations')[0].body.annotations.title).toBe('OpenTeam · 群 · 成员')
     expect(ag.called('SendUserCascadeMessage')[0].body.cascadeConfig.plannerConfig.planModel).toBe('MODEL_LOW')
+    extension.close()
+  })
+
+  it('goes on in the Antigravity conversation the extension names', async () => {
+    const { realpathSync } = await import('node:fs')
+    const { standIn, userInput, answer } = await import('./test-fixtures/antigravity-stand-in.mjs')
+    const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'ot-daemon-ag-')))
+    tempDirs.push(workspace)
+    const before = [userInput('上次'), answer('上次的回答')]
+    const ag = await standIn({ existing: { id: 'old-1', steps: before }, snapshots: [['IDLE', [...before, userInput('x'), answer('接着做了')]]], servers, folders: tempDirs })
+    const daemon = await createControlDaemon({ port: 0, token: 'test-token', logToConsole: false, antigravity: { hubFolder: ag.hubFolder, pollMs: 5 }, acpAgents: [{ id: 'antigravity', type: 'antigravity', cwdAllowlist: [workspace] }] })
+    daemons.push(daemon)
+    const extension = new WebSocket(`ws://127.0.0.1:${daemon.port}/ext?profileId=test-profile`, { headers: { Origin: EXTENSION_ORIGIN } })
+    const events = []
+    extension.addEventListener('message', event => {
+      const message = JSON.parse(String(event.data))
+      if (message.type === 'agent-event') events.push(message.event)
+    })
+    await waitFor(() => daemon.status().extensionConnected)
+    extension.send(JSON.stringify({ type: 'request', request: { id: 'run', action: 'agent.run', payload: { agentId: 'antigravity', prompt: 'x', cwd: workspace, conversationId: 'old-1' } } }))
+    await waitFor(() => events.some(event => event.kind === 'done'))
+    expect(events.at(-1)).toMatchObject({ kind: 'done', output: '接着做了', conversationId: 'old-1' })
+    expect(ag.called('StartCascade')).toEqual([])
     extension.close()
   })
 

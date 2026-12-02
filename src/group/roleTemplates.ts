@@ -325,6 +325,7 @@ export function updateGroupRole(
     forgetMemorySent(role)
     forgetLibrarySent(role)
     forgetHandbookSent(role)
+    delete role.localAgentConversation
     role.status = 'pending'
     delete role.geminiConversationId
     delete role.geminiConversationUrl
