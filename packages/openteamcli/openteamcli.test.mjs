@@ -105,6 +105,7 @@ describe('openteamcli command builder', () => {
         'openteamcli library list --chat <chatId>',
         'openteamcli agent list|run --agent <id> --content <prompt> --cwd <path>',
         'openteamcli agent add --preset claude-code|codex|gemini --cwd <folder>[,<folder>] [--id <id>] [--name <name>] [--env KEY=VALUE,...] [--mode <session mode>]',
+        'openteamcli agent add --preset antigravity --cwd <folder>[,<folder>] [--id <id>] [--name <name>] [--model <model shown in Antigravity>]',
         'openteamcli agent add --id <id> --name <name> --command "<command and arguments>" --cwd <folder>[,<folder>] [--remote-cwd <folder on the remote machine>]',
         'openteamcli agent remove <id>',
       ],
@@ -161,6 +162,11 @@ describe('openteamcli command builder', () => {
         .toMatchObject({ command: 'ssh', args: ['-T', '-o', 'BatchMode=yes', 'harness-vm', 'bin/dsh-acp'], cwdAllowlist: [folder], remoteCwd: '/home/purge/workspace' })
       expect(() => agentFromOptions({ id: 'x', command: 'ssh vm', cwd: folder, 'remote-cwd': 'workspace' })).toThrow('--remote-cwd 要写远程机器上的绝对路径')
       expect(agentFromOptions({ id: 'x', command: 'ssh vm', cwd: folder }).remoteCwd).toBeUndefined()
+      // Antigravity: no command, the app runs it; an optional model.
+      expect(agentFromOptions({ preset: 'antigravity', cwd: folder })).toEqual({ id: 'antigravity', name: 'Antigravity', type: 'antigravity', enabled: true, cwdAllowlist: [folder] })
+      expect(agentFromOptions({ preset: 'antigravity', cwd: folder, model: 'Gemini 4 Hydrogen (Low)' }).model).toBe('Gemini 4 Hydrogen (Low)')
+      expect(() => agentFromOptions({ preset: 'antigravity', cwd: folder, command: 'node x.mjs' })).toThrow('Antigravity 不用 --command')
+      expect(() => agentFromOptions({ preset: 'codex', cwd: folder, model: 'x' })).toThrow('--model 只用于 Antigravity')
       expect(() => agentFromOptions({ preset: 'nope', cwd: folder })).toThrow('没有这个预设')
       expect(() => agentFromOptions({ preset: 'codex', cwd: join(folder, 'missing') })).toThrow('文件夹不存在')
       expect(buildCliRequest(['agent', 'remove', 'mine'])).toEqual({ kind: 'agent-remove', id: 'mine' })

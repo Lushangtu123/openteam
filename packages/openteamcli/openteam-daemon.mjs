@@ -6,6 +6,7 @@ import { dirname, posix, resolve } from 'node:path'
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { runStdioAcpAgent } from './acp-stdio.mjs'
+import { runAntigravityAgent } from './antigravity.mjs'
 import { createDaemonLogFile, endedWithoutRecord } from './daemon-log.mjs'
 
 export const DEFAULT_PORT = 19305
@@ -232,7 +233,9 @@ export async function createControlDaemon(options = {}) {
       // From the command line nobody can answer a permission request, so the agent's requests are declined.
       const result = agent.type === 'stdio'
         ? await runStdioAcpAgent(agent, { prompt, cwd, ...agentFolder(agent, cwd), timeoutMs, signal: controller.signal })
-        : await runWebSocketAgent(agent, { prompt, cwd, timeoutMs, signal: controller.signal })
+        : agent.type === 'antigravity'
+          ? await runAntigravityAgent(agent, { prompt, cwd, title: readString(input.title), timeoutMs, signal: controller.signal }, options.antigravity)
+          : await runWebSocketAgent(agent, { prompt, cwd, timeoutMs, signal: controller.signal })
       run.status = 'completed'
       run.result = result
       run.output = extractAgentOutput(result)
@@ -422,7 +425,7 @@ export async function createControlDaemon(options = {}) {
     const cwd = normalizeFsPath(cwdInput)
     const agent = currentAgents().find(item => item.id === agentId && item.enabled)
     if (!agent) return failure(requestId, 'agent_not_found', `找不到可用的本地智能体：${agentId}`)
-    if (agent.type !== 'stdio') return failure(requestId, 'unsupported_agent_endpoint', '在 OpenTeam 里使用的本地智能体需要以 stdio 方式运行（ACP）。')
+    if (agent.type !== 'stdio' && agent.type !== 'antigravity') return failure(requestId, 'unsupported_agent_endpoint', '在 OpenTeam 里使用的本地智能体需要以 stdio 方式运行（ACP），或者是 Antigravity。')
     if (!isWorkspaceAllowed(cwd, agent.cwdAllowlist)) {
       return failure(requestId, 'workspace_not_allowed', '工作目录不在这个智能体允许的范围内。', '用 openteamcli agent add 加入这个目录，或在 ~/.openteam/acp-agents.json 的 cwdAllowlist 里加上它。')
     }
@@ -444,30 +447,36 @@ export async function createControlDaemon(options = {}) {
       if (run.connection.open) sendFrame(run.connection.socket, JSON.stringify({ type: 'agent-event', runId: run.id, event }))
     }
     log('agent:run-start', { runId: run.id, agentId: agent.id, cwd, ...agentFolder(agent, cwd) })
-    runStdioAcpAgent(agent, {
-      prompt,
-      cwd,
-      ...agentFolder(agent, cwd),
-      timeoutMs: readPositiveNumber(payload.timeoutMs) ?? DEFAULT_AGENT_RUN_TIMEOUT_MS,
-      signal: controller.signal,
-      onEvent: emit,
-      // The user answers in OpenTeam; the run waits until then.
-      requestPermission: ({ toolCall, options }) => new Promise(resolvePermission => {
-        const permissionId = newRunId('permission')
-        run.permissions.set(permissionId, resolvePermission)
-        controller.signal.addEventListener('abort', () => resolvePermission(undefined), { once: true })
-        emit({
-          kind: 'permission',
-          permissionId,
-          title: typeof toolCall.title === 'string' ? toolCall.title : '',
-          toolKind: typeof toolCall.kind === 'string' ? toolCall.kind : '',
-          options,
+    const timeoutMs = readPositiveNumber(payload.timeoutMs) ?? DEFAULT_AGENT_RUN_TIMEOUT_MS
+    // Antigravity asks for its approvals in its own app (antigravity.mjs).
+    const running = agent.type === 'antigravity'
+      ? runAntigravityAgent(agent, { prompt, cwd, title: readString(payload.title), timeoutMs, signal: controller.signal, onEvent: emit }, options.antigravity)
+      : runStdioAcpAgent(agent, {
+          prompt,
+          cwd,
+          ...agentFolder(agent, cwd),
+          timeoutMs,
+          signal: controller.signal,
+          onEvent: emit,
+          // The user answers in OpenTeam; the run waits until then.
+          requestPermission: ({ toolCall, options }) => new Promise(resolvePermission => {
+            const permissionId = newRunId('permission')
+            run.permissions.set(permissionId, resolvePermission)
+            controller.signal.addEventListener('abort', () => resolvePermission(undefined), { once: true })
+            emit({
+              kind: 'permission',
+              permissionId,
+              title: typeof toolCall.title === 'string' ? toolCall.title : '',
+              toolKind: typeof toolCall.kind === 'string' ? toolCall.kind : '',
+              options,
+            })
+          }),
         })
-      }),
-    })
+    running
       .then(result => {
         run.status = 'completed'
         run.output = result.output
+        if (result.conversationId) run.conversationId = result.conversationId
         emit({ kind: 'done', output: result.output, stopReason: result.stopReason })
       })
       .catch(error => {
@@ -480,7 +489,7 @@ export async function createControlDaemon(options = {}) {
         run.cancel = undefined
         for (const waiting of run.permissions.values()) waiting(undefined)
         run.permissions.clear()
-        log('agent:run-end', { runId: run.id, status: run.status })
+        log('agent:run-end', { runId: run.id, status: run.status, ...(run.conversationId ? { conversationId: run.conversationId } : {}) })
       })
     return success(requestId, { runId: run.id })
   }
@@ -539,7 +548,7 @@ export function normalizeAcpAgents(raw) {
     .filter(item => item && typeof item === 'object' && !Array.isArray(item))
     .map((item, index) => {
       const id = readString(item.id) ?? `agent-${index + 1}`
-      const type = item.type === 'websocket' || item.type === 'stdio' ? item.type : 'websocket'
+      const type = ['websocket', 'stdio', 'antigravity'].includes(item.type) ? item.type : 'websocket'
       return {
         id,
         name: readString(item.name) ?? id,
@@ -547,6 +556,8 @@ export function normalizeAcpAgents(raw) {
         url: readString(item.url),
         command: readString(item.command),
         args: Array.isArray(item.args) ? item.args.filter(arg => typeof arg === 'string') : [],
+        // Antigravity: the model it works with (a label as the app shows it, or a model id).
+        ...(type === 'antigravity' && readString(item.model) ? { model: readString(item.model) } : {}),
         mode: readString(item.mode) ?? (Array.isArray(item.args) && item.args.some(arg => typeof arg === 'string' && arg.startsWith(CLAUDE_ADAPTER)) ? 'default' : undefined),
         env: item.env && typeof item.env === 'object' && !Array.isArray(item.env)
           ? Object.fromEntries(Object.entries(item.env).filter(([, value]) => typeof value === 'string'))

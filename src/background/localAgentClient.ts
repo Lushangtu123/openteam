@@ -26,6 +26,10 @@ export interface LocalAgentClientDependencies {
   getLanguage(): unknown
   // Shared by every run of this client: one agent at a time in a folder.
   workspaces?: WorkspaceQueue
+  // The group's name, for the title of the run: an agent that keeps each run as a conversation of
+  // its own (Antigravity) shows it in its app.
+  getChatName?(chatId: string): Promise<string | undefined>
+  now?(): number
 }
 
 const PROMPT_PREVIEW_CHARS = 6000
@@ -34,6 +38,15 @@ const PROJECT_TOOLS_OPTION = 'openteam-allow-project-tools'
 
 export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
   const workspaces = deps.workspaces ?? createWorkspaceQueue()
+
+  // 「OpenTeam · 群名 · 成员 · 12-01 14:05」, in local time.
+  async function runTitle(chatId: string, who: string): Promise<string> {
+    const group = await deps.getChatName?.(chatId).catch(() => undefined)
+    const at = new Date(deps.now?.() ?? Date.now())
+    const two = (value: number) => String(value).padStart(2, '0')
+    const time = `${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`
+    return ['OpenTeam', group, who, time].filter(Boolean).join(' · ')
+  }
 
   async function* stream(input: ExternalModelCompletionInput): AsyncIterable<string> {
     const model = input.model
@@ -85,7 +98,8 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
     const limitMinutes = model.runLimitMinutes ?? DEFAULT_RUN_LIMIT_MINUTES
     const startedAt = Date.now()
     const stoppedAtLimit = en ? `Stopped at its run time limit (${limitMinutes} min).` : `到了运行时限（${limitMinutes} 分钟），已停止这次运行。`
-    const started = await deps.control.request('agent.run', { agentId: model.localAgentId, prompt: input.prompt, cwd: model.workspace, timeoutMs: limitMinutes * 60_000 })
+    const title = await runTitle(context.chatId, who)
+    const started = await deps.control.request('agent.run', { agentId: model.localAgentId, prompt: input.prompt, cwd: model.workspace, timeoutMs: limitMinutes * 60_000, title })
     if (!started.ok) throw new Error([started.error?.message ?? '本机智能体没有启动', started.error?.hint].filter(Boolean).join(' '))
     const runId = (started.data as { runId?: unknown } | undefined)?.runId
     if (typeof runId !== 'string') throw new Error('本机智能体没有启动')

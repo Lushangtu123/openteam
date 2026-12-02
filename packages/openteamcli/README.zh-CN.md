@@ -85,6 +85,14 @@ OPENTEAM_EXTENSION_ORIGINS=chrome-extension://<你的扩展ID> openteamcli daemo
 
 守护进程在后台运行，没有输出。它的经过记在 `~/.openteam/daemon.log`（只有你能读；满 1 MB 后旧文件保留为 `daemon.log.1`）：何时启动、何时结束以及原因（收到信号、崩溃、`daemon stop`），扩展的连接和断开，本地智能体的运行。提示词和令牌不会写进去。如果上一次运行没有写下结束记录（被强制结束或电脑断电），下次启动时会补记一条。`openteamcli daemon status` 会显示这个文件的位置。
 
+## Antigravity 成员
+
+```bash
+openteamcli agent add --preset antigravity --cwd ~/projects/app [--model "Gemini 4 Hydrogen (Low)"]
+```
+
+Antigravity 不是 ACP 程序：守护进程直接和打开着的 Antigravity 应用对话，所以要先打开 Antigravity，否则会提示「请先打开 Antigravity 应用」。每个任务在 Antigravity 里开一个新对话，工作区就是成员的文件夹，标题是「OpenTeam · 群名 · 成员 · 时间」，可以在 Antigravity 里查看它做了什么，也可以接着和它对话。`--model` 按 Antigravity 里显示的名字选模型，不写就用 Antigravity 的默认模型。OpenTeam 仍会在每次运行前问你「允许执行」；Antigravity 要你确认的操作在 Antigravity 应用里点，回复里会显示「在 Antigravity 里等你确认」。
+
 ## 在 Codex 应用里查看 Codex 成员的工作
 
 Codex 成员的对话会出现在 Codex 桌面应用里，可以在那里查看它做了什么，也可以接着和它对话。Codex 的 ACP 适配器开对话时不说明对话从哪里来，而 Codex 应用只列出标为用户开的对话；所以守护进程启动这个适配器时，让它经过一个小中转（`codex-relay.mjs`），给每个新对话加上「来自用户」，其他内容原样转发。想用自己的 codex，在智能体的 `--env` 里设置 `CODEX_PATH` 即可。Claude Code 的运行记录是普通的 Claude Code 会话，存在 `~/.claude/projects/<文件夹>` 下，在那个文件夹里运行 `claude --resume` 就能看到；Claude 桌面应用只列出它自己开的会话。

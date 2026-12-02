@@ -52,6 +52,17 @@ describe('local agent client', () => {
     await expect(collect(client.stream({ model, prompt: 'x' }))).rejects.toThrow('本机智能体只能作为群聊成员使用')
   })
 
+  it('names the run after the group, the member and the time, for an agent that keeps it as a conversation title', async () => {
+    const events: LocalAgentEvent[] = [{ kind: 'started' }, { kind: 'done', output: 'OK' }]
+    const { control, requests } = setup(['allow'], events)
+    const client = createLocalAgentClient({ control, approvals: { ask: vi.fn(async () => 'allow') }, getLanguage: () => 'zh-CN', getChatName: async chatId => chatId === 'chat-1' ? '评审群' : undefined, now: () => new Date(2026, 11, 1, 14, 5).getTime() })
+    await collect(client.stream({ model, prompt: 'x', context }))
+    expect(requests[requests.length - 1]).toEqual(['agent.run', expect.objectContaining({ title: 'OpenTeam · 评审群 · 程序员 · 12-01 14:05' })])
+    // A group it cannot find: the member and the time still name it.
+    await collect(client.stream({ model, prompt: 'x', context: { ...context, chatId: 'gone' } }))
+    expect(requests[requests.length - 1][1]).toMatchObject({ title: 'OpenTeam · 程序员 · 12-01 14:05' })
+  })
+
   it('offers to allow the runs of the whole project for a project task, and then runs without asking', async () => {
     const done: LocalAgentEvent[] = [{ kind: 'started' }, { kind: 'text', text: '做好了。' }, { kind: 'done', output: '做好了。' }]
     const offered = setup(['allow-project'], done, 'can-allow')
@@ -90,7 +101,7 @@ describe('local agent client', () => {
     listeners.get('run-1')?.({ kind: 'done', output: '我来改 README。改好了。' })
     const text = await run
 
-    expect(requests[0]).toEqual(['agent.run', { agentId: 'claude-code', prompt: '改一下 README', cwd: '/Users/me/app', timeoutMs: 30 * 60_000 }])
+    expect(requests[0]).toEqual(['agent.run', { agentId: 'claude-code', prompt: '改一下 README', cwd: '/Users/me/app', timeoutMs: 30 * 60_000, title: expect.stringMatching(/^OpenTeam · 程序员 · /) }])
     expect(requests).toContainEqual(['agent.permission', { runId: 'run-1', permissionId: 'p1', optionId: 'ok' }])
     expect(asked[1]).toMatchObject({ kind: 'permission', title: '「程序员」想要：编辑 README.md', options: [{ id: 'ok', label: '允许', kind: 'allow_once' }, { id: 'no', label: '拒绝' }] })
     expect(text).toContain('我来改 README。')
@@ -213,7 +224,7 @@ describe('a local agent run that goes quiet', () => {
     const done: LocalAgentEvent[] = [{ kind: 'started' }, { kind: 'text', text: '好了' }, { kind: 'done', output: '好了' }]
     const first = setup(['allow'], done)
     await collect(first.client.stream({ model, prompt: 'x', context }))
-    expect(first.requests[0]).toEqual(['agent.run', { agentId: 'claude-code', prompt: 'x', cwd: '/Users/me/app', timeoutMs: 30 * 60_000 }])
+    expect(first.requests[0]).toEqual(['agent.run', { agentId: 'claude-code', prompt: 'x', cwd: '/Users/me/app', timeoutMs: 30 * 60_000, title: expect.stringMatching(/^OpenTeam · 程序员 · /) }])
     const second = setup(['allow'], done)
     await collect(second.client.stream({ model: { ...model, runLimitMinutes: 90 }, prompt: 'x', context }))
     expect(second.requests[0][1]).toMatchObject({ timeoutMs: 90 * 60_000 })

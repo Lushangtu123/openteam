@@ -218,6 +218,74 @@ describe('openteam local daemon', () => {
     extension.close()
   })
 
+  it('runs an Antigravity member for the extension in a conversation of its own, titled as OpenTeam asks', async () => {
+    const { realpathSync } = await import('node:fs')
+    const { standIn, userInput, answer, command } = await import('./test-fixtures/antigravity-stand-in.mjs')
+    const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'ot-daemon-ag-')))
+    tempDirs.push(workspace)
+    const ag = await standIn({
+      snapshots: [['RUNNING', [userInput('x'), command('ls', 'CORTEX_STEP_STATUS_RUNNING')]], ['IDLE', [userInput('x'), command('ls'), answer('两个文件。')]]],
+      servers,
+      folders: tempDirs,
+    })
+    const daemon = await createControlDaemon({
+      port: 0,
+      token: 'test-token',
+      logToConsole: false,
+      antigravity: { hubFolder: ag.hubFolder, pollMs: 5 },
+      acpAgents: [{ id: 'antigravity', name: 'Antigravity', type: 'antigravity', model: 'Hydrogen (Low)', cwdAllowlist: [workspace] }],
+    })
+    daemons.push(daemon)
+    const extension = new WebSocket(`ws://127.0.0.1:${daemon.port}/ext?profileId=test-profile`, { headers: { Origin: EXTENSION_ORIGIN } })
+    const responses = new Map()
+    const events = []
+    extension.addEventListener('message', event => {
+      const message = JSON.parse(String(event.data))
+      if (message.type === 'response') responses.set(message.response.id, message.response)
+      if (message.type === 'agent-event') events.push(message.event)
+    })
+    await waitFor(() => daemon.status().extensionConnected)
+    const ask = async (id, action, payload) => {
+      extension.send(JSON.stringify({ type: 'request', request: { id, action, payload } }))
+      await waitFor(() => responses.has(id))
+      return responses.get(id)
+    }
+
+    expect((await ask('list', 'agent.list', {})).data.agents).toEqual([expect.objectContaining({ id: 'antigravity', type: 'antigravity' })])
+    expect(await ask('outside', 'agent.run', { agentId: 'antigravity', prompt: 'x', cwd: tmpdir() })).toMatchObject({ ok: false, error: { code: 'workspace_not_allowed' } })
+    expect(await ask('run', 'agent.run', { agentId: 'antigravity', prompt: '列文件', cwd: workspace, title: 'OpenTeam · 群 · 成员' })).toMatchObject({ ok: true })
+    await waitFor(() => events.some(event => event.kind === 'done'))
+    expect(events.map(event => event.kind)).toEqual(['started', 'tool', 'tool', 'text', 'done'])
+    expect(events.at(-1)).toMatchObject({ output: '两个文件。', stopReason: 'end_turn' })
+    expect(ag.called('UpdateConversationAnnotations')[0].body.annotations.title).toBe('OpenTeam · 群 · 成员')
+    expect(ag.called('SendUserCascadeMessage')[0].body.cascadeConfig.plannerConfig.planModel).toBe('MODEL_LOW')
+    extension.close()
+  })
+
+  it('runs an Antigravity agent from the command line too', async () => {
+    const { realpathSync } = await import('node:fs')
+    const { standIn, userInput, answer } = await import('./test-fixtures/antigravity-stand-in.mjs')
+    const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'ot-daemon-ag-')))
+    tempDirs.push(workspace)
+    const ag = await standIn({ snapshots: [['IDLE', [userInput('x'), answer('OK')]]], servers, folders: tempDirs })
+    const daemon = await createControlDaemon({
+      port: 0,
+      token: 'test-token',
+      logToConsole: false,
+      antigravity: { hubFolder: ag.hubFolder, pollMs: 5 },
+      acpAgents: [{ id: 'antigravity', type: 'antigravity', cwdAllowlist: [workspace] }],
+    })
+    daemons.push(daemon)
+    const response = await authenticatedCommand(daemon, { action: 'agent.run', payload: { agentId: 'antigravity', prompt: 'x', cwd: workspace } })
+    expect(await response.json()).toMatchObject({ ok: true, data: { run: { status: 'completed', output: 'OK' } } })
+  })
+
+  it('keeps an Antigravity entry and the model it names', async () => {
+    const { normalizeAcpAgents } = await import('./openteam-daemon.mjs')
+    expect(normalizeAcpAgents([{ id: 'ag', type: 'antigravity', model: ' Hydrogen (Low) ', cwdAllowlist: ['/tmp/x'] }])[0]).toMatchObject({ type: 'antigravity', model: 'Hydrogen (Low)' })
+    expect(normalizeAcpAgents([{ id: 'other', type: 'stdio', command: 'x' }])[0].model).toBeUndefined()
+  })
+
   it('runs an agent on another machine in its own folder there, the same subfolder as here', async () => {
     const { realpathSync } = await import('node:fs')
     const { resolve } = await import('node:path')

@@ -508,6 +508,9 @@ export const AGENT_PRESETS = {
   'claude-code': { id: 'claude-code', name: 'Claude Code', command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'], mode: 'default' },
   codex: { id: 'codex', name: 'Codex', command: 'npx', args: ['-y', '@agentclientprotocol/codex-acp'] },
   gemini: { id: 'gemini-cli', name: 'Gemini CLI', command: 'gemini', args: ['--experimental-acp'] },
+  // Google's Antigravity app: the daemon drives the running app itself (antigravity.mjs), each task
+  // a conversation of its own there. `--model` picks one of its models; otherwise its default.
+  antigravity: { id: 'antigravity', name: 'Antigravity', type: 'antigravity' },
 }
 
 // The full path of a program on PATH, if it is there.
@@ -540,16 +543,27 @@ function envFromOption(value) {
 export function agentFromOptions(options) {
   const preset = typeof options.preset === 'string' ? AGENT_PRESETS[options.preset] : undefined
   if (options.preset !== undefined && !preset) throw new Error(`没有这个预设：${options.preset}（可选 ${Object.keys(AGENT_PRESETS).join('、')}）`)
+  const model = typeof options.model === 'string' ? options.model.trim() : undefined
+  if (preset?.type === 'antigravity') {
+    if (options.command !== undefined) throw new Error('Antigravity 不用 --command：守护进程直接和打开着的 Antigravity 应用对话')
+    const id = typeof options.id === 'string' ? options.id.trim() : preset.id
+    if (!id || !/^[\w.-]{1,40}$/.test(id)) throw new Error('请用 --id 给智能体起一个 ID（字母、数字、- _ .）')
+    return {
+      id,
+      name: typeof options.name === 'string' ? options.name.trim() : preset.name,
+      type: 'antigravity',
+      ...(model ? { model } : {}),
+      enabled: true,
+      cwdAllowlist: allowedFolders(options),
+    }
+  }
+  if (options.model !== undefined) throw new Error('--model 只用于 Antigravity（--preset antigravity）')
   const commandLine = typeof options.command === 'string' ? options.command.trim().split(/\s+/) : undefined
   const command = commandLine?.[0] ?? preset?.command
   if (!command) throw new Error('请用 --preset 选一个智能体，或用 --command 写出启动命令')
   const id = typeof options.id === 'string' ? options.id.trim() : preset?.id
   if (!id || !/^[\w.-]{1,40}$/.test(id)) throw new Error('请用 --id 给智能体起一个 ID（字母、数字、- _ .）')
-  const cwdAllowlist = String(requireOption(options, 'cwd')).split(',').map(item => item.trim()).filter(Boolean).map(folder => {
-    const absolute = resolve(folder.replace(/^~(?=$|\/)/, homedir()))
-    if (!existsSync(absolute)) throw new Error(`文件夹不存在：${absolute}`)
-    return realpathSync(absolute)
-  })
+  const cwdAllowlist = allowedFolders(options)
   // Claude Code's adapter starts its own bundled copy of Claude Code; pointing it at the installed
   // `claude` makes it use the same program, settings and login as the terminal.
   const installedClaude = options.preset === 'claude-code' ? findOnPath('claude') : undefined
@@ -571,6 +585,15 @@ export function agentFromOptions(options) {
     cwdAllowlist,
     ...(remoteCwd ? { remoteCwd } : {}),
   }
+}
+
+// The folders from `--cwd`, each checked to exist; `~` is the home folder.
+function allowedFolders(options) {
+  return String(requireOption(options, 'cwd')).split(',').map(item => item.trim()).filter(Boolean).map(folder => {
+    const absolute = resolve(folder.replace(/^~(?=$|\/)/, homedir()))
+    if (!existsSync(absolute)) throw new Error(`文件夹不存在：${absolute}`)
+    return realpathSync(absolute)
+  })
 }
 
 function agentConfigPath() {
@@ -632,6 +655,7 @@ export function help() {
       'openteamcli library list --chat <chatId>',
       'openteamcli agent list|run --agent <id> --content <prompt> --cwd <path>',
       'openteamcli agent add --preset claude-code|codex|gemini --cwd <folder>[,<folder>] [--id <id>] [--name <name>] [--env KEY=VALUE,...] [--mode <session mode>]',
+      'openteamcli agent add --preset antigravity --cwd <folder>[,<folder>] [--id <id>] [--name <name>] [--model <model shown in Antigravity>]',
       'openteamcli agent add --id <id> --name <name> --command "<command and arguments>" --cwd <folder>[,<folder>] [--remote-cwd <folder on the remote machine>]',
       'openteamcli agent remove <id>',
     ],

@@ -140,6 +140,7 @@ const localAgentClient = createLocalAgentClient({
   // 这个项目都允许: a project's tasks run without a click each once the user allows it.
   projectRuns: createProjectRunGrants({ loadStore, mutateStore, broadcastStoreUpdated: store => broadcastStoreUpdated(store), log }),
   getLanguage: () => cachedLanguage,
+  getChatName: async chatId => (await loadStore()).chatsById[chatId]?.name,
 })
 let cachedLanguage: unknown
 // API models answer directly; a local agent runs through the daemon, only as a group member.
@@ -182,7 +183,7 @@ async function listLocalAgents(): Promise<LocalAgentInfo[]> {
 async function checkLocalAgent(model: ExternalModelConfig): Promise<string> {
   const agent = (await listLocalAgents()).find(candidate => candidate.id === model.localAgentId)
   if (!agent) throw new Error(`本地守护进程里没有这个智能体：${model.localAgentId}。用 openteamcli agent add 添加它。`)
-  if (agent.type !== 'stdio') throw new Error('这个智能体需要以 stdio 方式运行（ACP）。')
+  if (agent.type !== 'stdio' && agent.type !== 'antigravity') throw new Error('这个智能体需要以 stdio 方式运行（ACP），或者是 Antigravity。')
   const workspace = (model.workspace ?? '').replace(/\/+$/, '')
   const allowed = agent.cwdAllowlist.some(root => workspace === root || workspace.startsWith(`${root}/`))
   if (!allowed) throw new Error(`工作目录 ${workspace} 不在这个智能体允许的范围内（${agent.cwdAllowlist.join('、') || '还没有允许任何目录'}）。`)
