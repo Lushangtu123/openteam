@@ -2,7 +2,10 @@
 // A stand-in ACP agent for tests: it answers initialize and session/new, and for each prompt it
 // writes text, announces a tool call, asks permission, and writes hello.txt through the client.
 // "ESCAPE" in the prompt makes it try to write outside its folder; "SLOW" makes it wait until
-// cancelled; "READ" makes it read hello.txt back.
+// cancelled; "READ" makes it read hello.txt back; "AWAY" withdraws its permission request
+// (as when the user answers it at claude.ai) and goes on as allowed; "COUNT" says how many prompts
+// this process has answered. MOCK_ACP_RC: it offers /remote-control, as Claude Code's adapter does,
+// and switches to auto mode when that turns on; it can resume any session but "gone".
 import { join } from 'node:path'
 
 let buffer = ''
@@ -10,9 +13,11 @@ let nextId = 1000
 const waiting = new Map()
 let cwd = process.cwd()
 let cancelled = false
-let mode = 'auto'
+let mode = process.env.MOCK_ACP_MODE ?? 'auto'
 let releaseSlow
 let fsCapabilities
+let prompts = 0
+let sessionId = 'session-1'
 
 function send(message) {
   process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
@@ -36,6 +41,19 @@ async function prompt(id, params) {
   const sessionId = params.sessionId
   const text = params.prompt?.map(part => part.text ?? '').join('') ?? ''
   cancelled = false
+  const remoteControl = /^\/remote-control(?:\s+(.*))?$/.exec(text.trim())
+  if (remoteControl && process.env.MOCK_ACP_RC) {
+    mode = 'auto'
+    say(sessionId, `Remote Control is active. Continue this session from claude.ai/code or the Claude mobile app:\n\nhttps://claude.ai/code/remote-${sessionId}\n\nRun /remote-control off to disconnect.`)
+    send({ id, result: { stopReason: 'end_turn' } })
+    return
+  }
+  prompts += 1
+  if (text.includes('COUNT')) {
+    say(sessionId, `第 ${prompts} 个任务（${mode}，${cwd}）`)
+    send({ id, result: { stopReason: 'end_turn' } })
+    return
+  }
   // WHERE: says the folder it was given and whether OpenTeam offered to read and write files for it.
   if (text.includes('WHERE')) {
     say(sessionId, `工作目录：${cwd}；可读：${fsCapabilities?.readTextFile}；可写：${fsCapabilities?.writeTextFile}`)
@@ -49,12 +67,20 @@ async function prompt(id, params) {
     return
   }
   update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'c1', title: '写入 hello.txt', kind: 'edit', status: 'pending' })
-  const permission = await call('session/request_permission', {
+  const asked = call('session/request_permission', {
     sessionId,
     toolCall: { toolCallId: 'c1', title: '写入 hello.txt', kind: 'edit' },
     options: [{ optionId: 'allow', name: '允许', kind: 'allow_once' }, { optionId: 'reject', name: '拒绝', kind: 'reject_once' }],
   })
-  const allowed = permission.result?.outcome?.outcome === 'selected' && permission.result.outcome.optionId === 'allow'
+  let allowed
+  if (text.includes('AWAY')) {
+    await new Promise(resolve => setTimeout(resolve, 100))
+    send({ method: '$/cancel_request', params: { requestId: nextId - 1 } })
+    allowed = true
+  } else {
+    const permission = await asked
+    allowed = permission.result?.outcome?.outcome === 'selected' && permission.result.outcome.optionId === 'allow'
+  }
   if (allowed) {
     const written = await call('fs/write_text_file', { sessionId, path: join(cwd, 'hello.txt'), content: `你好，来自 OpenTeam：${text.slice(0, 40)}\n` })
     update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: written.error ? 'failed' : 'completed' })
@@ -72,6 +98,12 @@ async function prompt(id, params) {
     say(sessionId, escaped.error ? `越界写入被拒绝：${escaped.error.message}\n` : '越界写入成功了！\n')
   }
   send({ id, result: { stopReason: cancelled ? 'cancelled' : 'end_turn' } })
+}
+
+// Claude Code's adapter lists its slash commands just after a session opens.
+function offerCommands() {
+  if (!process.env.MOCK_ACP_RC) return
+  setTimeout(() => update(sessionId, { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'remote-control', description: 'Remote Control' }] }), 20)
 }
 
 function handle(message) {
@@ -93,7 +125,19 @@ function handle(message) {
         return
       }
       cwd = message.params.cwd
-      send({ id: message.id, result: { sessionId: 'session-1', modes: { currentModeId: 'auto', availableModes: [{ id: 'auto', name: 'Auto' }, { id: 'default', name: 'Default' }] } } })
+      sessionId = process.env.MOCK_ACP_RC ? `session-${process.pid}` : 'session-1'
+      send({ id: message.id, result: { sessionId, modes: { currentModeId: mode, availableModes: [{ id: 'auto', name: 'Auto' }, { id: 'default', name: 'Default' }] } } })
+      offerCommands()
+      return
+    case 'session/resume':
+      if (!process.env.MOCK_ACP_RC || message.params.sessionId === 'gone') {
+        send({ id: message.id, error: { code: -32002, message: `Session not found: ${message.params.sessionId}` } })
+        return
+      }
+      cwd = message.params.cwd
+      sessionId = message.params.sessionId
+      send({ id: message.id, result: { modes: { currentModeId: mode, availableModes: [{ id: 'auto', name: 'Auto' }, { id: 'default', name: 'Default' }] } } })
+      offerCommands()
       return
     case 'session/set_mode':
       if (message.params.modeId === 'default' || message.params.modeId === 'auto') {

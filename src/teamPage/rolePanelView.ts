@@ -36,6 +36,8 @@ export interface RolePanelViewDependencies {
   // Live health of a web role's page; without it the card falls back to the stored connection info.
   getRoleHealth?(role: GroupRole): RolePageHealth | undefined
   openRoleSite?(role: GroupRole): void
+  // Opens a page in a new tab (a member's conversation at claude.ai).
+  openUrl?(url: string): void
   // A card was chosen (the side panel shows that member's AI page in the OpenTeam tab).
   onSelectRole?(role: GroupRole): void
   now?(): number
@@ -219,6 +221,8 @@ export function createRolePanelView(deps: RolePanelViewDependencies): RolePanelV
     const web = role.modelSource !== 'external'
     menu.append(roleProfileButton(role), rolePromptDetailButton(role))
     if (web) menu.append(roleRefreshButton(role), roleJumpButton(role), roleBackupButton(role))
+    const remoteUrl = web ? undefined : roleRemoteUrl(role, deps.getStore())
+    if (remoteUrl && deps.openUrl) menu.append(roleRemoteButton(role, remoteUrl))
     menu.append(roleDeleteButton(role))
     menu.addEventListener('keydown', event => {
       const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
@@ -405,6 +409,18 @@ export function createRolePanelView(deps: RolePanelViewDependencies): RolePanelV
     return button
   }
 
+  // Local agent members whose conversation has a link (Claude Code with Remote Control on): opens
+  // the conversation at claude.ai, where the user can follow and continue it.
+  function roleRemoteButton(role: GroupRole, url: string): HTMLButtonElement {
+    const button = roleMenuItem('role-remote', 'external', '在网页上继续', role.name, () => {
+      renderRolePanel()
+      deps.openUrl?.(url)
+    })
+    button.title = url
+    button.dataset.roleRemote = role.id
+    return button
+  }
+
   // Web members only: shows the member's AI page.
   function roleJumpButton(role: GroupRole): HTMLButtonElement {
     return roleMenuItem('role-jump', 'external', '查看网页', role.name, () => {
@@ -547,6 +563,20 @@ function selectableModels(store: OpenTeamStore): Array<{ key: string; label: str
 function roleModelOption(role: GroupRole, store: OpenTeamStore): { key: string; label: string; className: string } {
   const key = roleModelKey(role, store)
   return selectableModels(store).find(model => model.key === key) ?? { key, label: 'API · 未配置', className: 'site-pill-external' }
+}
+
+// The link of a local agent member's conversation, while it is the conversation of the member's
+// agent and folder now (its next task goes on there); https only.
+export function roleRemoteUrl(role: GroupRole, store: OpenTeamStore): string | undefined {
+  const conversation = role.localAgentConversation
+  const model = role.externalModelId ? store.settings.externalModelsById[role.externalModelId] : undefined
+  if (!conversation?.remoteUrl || model?.format !== 'local-agent') return undefined
+  if (conversation.agentId !== model.localAgentId || conversation.workspace !== model.workspace) return undefined
+  try {
+    return new URL(conversation.remoteUrl).protocol === 'https:' ? conversation.remoteUrl : undefined
+  } catch {
+    return undefined
+  }
 }
 
 function roleModelKey(role: Pick<GroupRole, 'modelSource' | 'externalModelId' | 'chatSite'>, store: OpenTeamStore): string {

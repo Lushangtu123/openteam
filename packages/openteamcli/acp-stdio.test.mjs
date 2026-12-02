@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, existsSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { agentEnvironment, pathInside, runStdioAcpAgent } from './acp-stdio.mjs'
+import { agentEnvironment, keepsSession, openAcpSession, pathInside, runStdioAcpAgent } from './acp-stdio.mjs'
 import { CODEX_RELAY_PATH } from './codex-relay.mjs'
 
 const MOCK = resolve(import.meta.dirname, 'test-fixtures/mock-acp-agent.mjs')
@@ -15,7 +15,15 @@ function workspace() {
   return folder
 }
 
-afterEach(() => {
+const sessions = []
+async function open(target, options) {
+  const session = await openAcpSession(target, options)
+  sessions.push(session)
+  return session
+}
+
+afterEach(async () => {
+  for (const session of sessions.splice(0)) await session.close()
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
 
@@ -140,5 +148,93 @@ describe('ACP over stdio', () => {
     const { symlinkSync } = await import('node:fs')
     symlinkSync(tmpdir(), join(cwd, 'out'))
     await expect(pathInside(cwd, join(cwd, 'out/x.txt'))).rejects.toThrow('工作目录以外')
+  })
+})
+
+describe('a session kept open between tasks', () => {
+  const claudeLike = { ...agent, env: { MOCK_ACP_RC: '1' } }
+
+  it('is kept for Claude Code\'s adapter, or as the agent entry says', () => {
+    expect(keepsSession({ command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'] })).toBe(true)
+    expect(keepsSession({ command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp@0.114.0'] })).toBe(true)
+    expect(keepsSession({ command: 'npx', args: ['-y', '@agentclientprotocol/codex-acp'] })).toBe(false)
+    expect(keepsSession({ command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'], keepSession: false })).toBe(false)
+    expect(keepsSession({ ...agent, keepSession: true })).toBe(true)
+  })
+
+  it('answers one task after another in one process, with Remote Control on, in the mode asked for', async () => {
+    const cwd = workspace()
+    const session = await open(claudeLike, { cwd, remoteControlName: 'OpenTeam · 新群聊 · Claude Code', mode: 'default' })
+    expect(session.continued).toBe(false)
+    expect(session.remoteUrl).toBe(`https://claude.ai/code/remote-${session.sessionId}`)
+    expect((await session.prompt({ prompt: 'COUNT', mode: 'default' })).output).toBe(`第 1 个任务（default，${cwd}）`)
+    expect((await session.prompt({ prompt: 'COUNT', mode: 'default' })).output).toBe(`第 2 个任务（default，${cwd}）`)
+    expect(session.alive).toBe(true)
+    await session.close()
+    expect(session.alive).toBe(false)
+    await expect(session.prompt({ prompt: 'COUNT' })).rejects.toThrow(/本地智能体/)
+  })
+
+  it('sets the mode again after Remote Control, which changes it without saying so', async () => {
+    const session = await open({ ...claudeLike, env: { MOCK_ACP_RC: '1', MOCK_ACP_MODE: 'default' } }, { cwd: workspace(), remoteControlName: 'x', mode: 'default' })
+    expect((await session.prompt({ prompt: 'COUNT' })).output).toContain('（default，')
+  })
+
+  it('goes on with the conversation in a new process, under the same link, or starts a new one when it is gone', async () => {
+    const cwd = workspace()
+    const first = await open(claudeLike, { cwd, remoteControlName: 'x', mode: 'default' })
+    await first.close()
+    const again = await open(claudeLike, { cwd, conversationId: first.sessionId, remoteControlName: 'x', mode: 'default' })
+    expect(again).toMatchObject({ sessionId: first.sessionId, continued: true, remoteUrl: first.remoteUrl })
+    expect((await again.prompt({ prompt: 'COUNT' })).output).toContain('第 1 个任务')
+
+    const fresh = await open(claudeLike, { cwd, conversationId: 'gone', remoteControlName: 'x' })
+    expect(fresh.continued).toBe(false)
+    expect(fresh.sessionId).not.toBe('gone')
+  })
+
+  it('has no link for an agent without Remote Control', async () => {
+    const session = await open(agent, { cwd: workspace(), remoteControlName: 'x', commandsWaitMs: 50 })
+    expect(session.remoteUrl).toBeUndefined()
+    expect((await session.prompt({ prompt: 'COUNT' })).output).toContain('第 1 个任务')
+  })
+
+  it('lets a task wait for the one before it', async () => {
+    const session = await open(claudeLike, { cwd: workspace(), remoteControlName: 'x' })
+    const events = []
+    const [first, second] = await Promise.all([
+      session.prompt({ prompt: 'COUNT' }),
+      session.prompt({ prompt: 'COUNT', onEvent: event => events.push(event) }),
+    ])
+    expect(first.output).toContain('第 1 个任务')
+    expect(second.output).toContain('第 2 个任务')
+    expect(events.filter(event => event.id === 'busy').map(event => event.status)).toEqual(['pending', 'completed'])
+  })
+
+  it('withdraws a permission question the user answered elsewhere', async () => {
+    const cwd = workspace()
+    const session = await open(claudeLike, { cwd, remoteControlName: 'x' })
+    let withdrawn
+    const result = await session.prompt({
+      prompt: 'AWAY',
+      requestPermission: ({ signal }) => new Promise(resolve => {
+        signal.addEventListener('abort', () => {
+          withdrawn = true
+          resolve(undefined)
+        })
+      }),
+    })
+    expect(withdrawn).toBe(true)
+    expect(result.output).toContain('已写入 hello.txt。')
+  })
+
+  it('stays open after a cancelled or timed out task', async () => {
+    const session = await open(claudeLike, { cwd: workspace(), remoteControlName: 'x' })
+    const controller = new AbortController()
+    setTimeout(() => controller.abort(), 200)
+    await expect(session.prompt({ prompt: 'SLOW', signal: controller.signal })).rejects.toThrow('本地智能体运行已取消。')
+    await expect(session.prompt({ prompt: 'SLOW', timeoutMs: 200 })).rejects.toThrow('本地智能体运行超时。')
+    expect(session.alive).toBe(true)
+    expect((await session.prompt({ prompt: 'COUNT' })).output).toContain('第 3 个任务')
   })
 })

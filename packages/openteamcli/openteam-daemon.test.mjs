@@ -218,6 +218,62 @@ describe('openteam local daemon', () => {
     extension.close()
   })
 
+  it('keeps a Claude Code member\'s session open between its tasks, with Remote Control on', async () => {
+    const { realpathSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'ot-daemon-kept-')))
+    tempDirs.push(workspace)
+    const daemon = await createControlDaemon({
+      port: 0,
+      token: 'test-token',
+      logToConsole: false,
+      maxKeptSessions: 1,
+      acpAgents: [{ id: 'claude', type: 'stdio', command: process.execPath, args: [resolve(import.meta.dirname, 'test-fixtures/mock-acp-agent.mjs')], env: { MOCK_ACP_RC: '1' }, keepSession: true, mode: 'default', cwdAllowlist: [workspace] }],
+    })
+    daemons.push(daemon)
+    const extension = new WebSocket(`ws://127.0.0.1:${daemon.port}/ext?profileId=test-profile`, { headers: { Origin: EXTENSION_ORIGIN } })
+    const responses = new Map()
+    const runs = new Map()
+    extension.addEventListener('message', event => {
+      const message = JSON.parse(String(event.data))
+      if (message.type === 'response') responses.set(message.response.id, message.response)
+      if (message.type === 'agent-event') runs.set(message.runId, [...(runs.get(message.runId) ?? []), message.event])
+    })
+    await waitFor(() => daemon.status().extensionConnected)
+    const task = async (id, payload) => {
+      extension.send(JSON.stringify({ type: 'request', request: { id, action: 'agent.run', payload: { agentId: 'claude', cwd: workspace, title: 'OpenTeam · 群 · 成员', ...payload } } }))
+      await waitFor(() => responses.has(id))
+      const runId = responses.get(id).data.runId
+      await waitFor(() => (runs.get(runId) ?? []).some(event => event.kind === 'done' || event.kind === 'error'))
+      return runs.get(runId)
+    }
+
+    const first = await task('one', { prompt: 'COUNT' })
+    const conversationId = first[0].conversationId
+    const remoteUrl = `https://claude.ai/code/remote-${conversationId}`
+    expect(first[0]).toEqual({ kind: 'started', conversationId, remoteUrl })
+    expect(first.at(-1)).toMatchObject({ kind: 'done', output: `第 1 个任务（default，${workspace}）`, conversationId, remoteUrl })
+
+    // The same process: it counts on.
+    const second = await task('two', { prompt: 'COUNT', conversationId })
+    expect(second[0]).toEqual({ kind: 'started', conversationId, continued: true, remoteUrl })
+    expect(second.at(-1).output).toContain('第 2 个任务')
+
+    // Answered at claude.ai: OpenTeam's question is withdrawn.
+    const away = await task('three', { prompt: 'AWAY', conversationId })
+    const asked = away.find(event => event.kind === 'permission')
+    expect(away).toContainEqual({ kind: 'permission-withdrawn', permissionId: asked.permissionId })
+    expect(away.at(-1).output).toContain('已写入 hello.txt。')
+
+    // Another member's session closes the least recently used one; its next task resumes it.
+    const other = await task('four', { prompt: 'COUNT' })
+    expect(other[0].conversationId).not.toBe(conversationId)
+    const resumed = await task('five', { prompt: 'COUNT', conversationId })
+    expect(resumed[0]).toEqual({ kind: 'started', conversationId, continued: true, remoteUrl })
+    expect(resumed.at(-1).output).toContain('第 1 个任务')
+    extension.close()
+  })
+
   it('runs an Antigravity member for the extension in a conversation of its own, titled as OpenTeam asks', async () => {
     const { realpathSync } = await import('node:fs')
     const { standIn, userInput, answer, command } = await import('./test-fixtures/antigravity-stand-in.mjs')
@@ -366,6 +422,12 @@ describe('openteam local daemon', () => {
       { id: 'codex', type: 'stdio', command: 'npx', args: ['-y', '@agentclientprotocol/codex-acp'] },
     ])
     expect([old.mode, auto.mode, other.mode]).toEqual(['default', 'auto', undefined])
+    // Only an entry that says so has keepSession; Claude Code's adapter keeps its session anyway.
+    const [kept, notKept] = normalizeAcpAgents([
+      { id: 'a', type: 'stdio', command: 'x', keepSession: true },
+      { id: 'b', type: 'stdio', command: 'npx', args: ['-y', '@agentclientprotocol/claude-agent-acp'], keepSession: 'no' },
+    ])
+    expect([kept.keepSession, 'keepSession' in notKept]).toEqual([true, false])
   })
 
   it('lists configured ACP agents without requiring an extension connection', async () => {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ExternalModelConfig } from '../group/types'
+import type { ExternalModelConfig, LocalAgentConversation } from '../group/types'
 import type { ControlHttpResult, LocalAgentEvent } from '../shared/localControlProtocol'
 import { createLocalAgentClient } from './localAgentClient'
 import { STALL_NOTICE_MS, STALL_REPEAT_MS } from '../shared/localAgentLimits'
@@ -85,6 +85,64 @@ describe('local agent client', () => {
     expect(first.requests[2][1]).not.toHaveProperty('conversationId')
     await collect(client.stream({ model: { ...model, localAgentId: 'antigravity' }, prompt: 'z', context }))
     expect(first.requests[3][1]).not.toHaveProperty('conversationId')
+  })
+
+  it('keeps the link where the conversation can be continued, and a new link when it changes', async () => {
+    const saved = new Map<string, LocalAgentConversation>()
+    const conversations = {
+      get: vi.fn(async (ctx: { roleId: string }) => saved.get(ctx.roleId)),
+      save: vi.fn(async (ctx: { roleId: string }, value: LocalAgentConversation) => { saved.set(ctx.roleId, value) }),
+    }
+    const url = 'https://claude.ai/code/session_1'
+    const first = setup(['allow'], [{ kind: 'started', conversationId: 'conv-1', remoteUrl: url }, { kind: 'done', output: 'OK', conversationId: 'conv-1', remoteUrl: url }])
+    const client = createLocalAgentClient({ control: first.control, approvals: { ask: vi.fn(async () => 'allow') }, getLanguage: () => 'zh-CN', conversations })
+    await collect(client.stream({ model, prompt: 'x', context }))
+    expect(saved.get('role-1')).toEqual({ agentId: 'claude-code', workspace: '/Users/me/app', conversationId: 'conv-1', remoteUrl: url })
+    await collect(client.stream({ model, prompt: 'y', context }))
+    expect(conversations.save).toHaveBeenCalledTimes(1)
+
+    const moved = setup(['allow'], [{ kind: 'started', conversationId: 'conv-1', continued: true, remoteUrl: 'https://claude.ai/code/session_2' }, { kind: 'done', output: 'OK' }])
+    const again = createLocalAgentClient({ control: moved.control, approvals: { ask: vi.fn(async () => 'allow') }, getLanguage: () => 'zh-CN', conversations })
+    await collect(again.stream({ model, prompt: 'z', context }))
+    expect(saved.get('role-1')?.remoteUrl).toBe('https://claude.ai/code/session_2')
+  })
+
+  it('takes back a permission question the user answered at claude.ai, and tells the agent nothing', async () => {
+    const permission: LocalAgentEvent = { kind: 'permission', permissionId: 'p1', title: '编辑 README.md', toolKind: 'edit', options: [{ optionId: 'ok', name: '允许', kind: 'allow_once' }, { optionId: 'no', name: '拒绝', kind: 'reject_once' }] }
+    const { control, requests } = setup([], [])
+    const asked: AbortSignal[] = []
+    const approvals = {
+      ask: vi.fn(async (_context: unknown, question: { kind: string }, signal?: AbortSignal) => {
+        if (question.kind === 'run') return 'allow'
+        asked.push(signal!)
+        return new Promise<string | undefined>(resolve => signal?.addEventListener('abort', () => resolve(undefined)))
+      }),
+    }
+    const client = createLocalAgentClient({ control, approvals, getLanguage: () => 'zh-CN' })
+    const stream = collect(client.stream({ model, prompt: '改 README', context }))
+    await vi.waitFor(() => expect(control.onAgentEvents).toHaveBeenCalled())
+    const send = control.onAgentEvents.mock.calls[0][1]
+    send(permission)
+    await vi.waitFor(() => expect(asked).toHaveLength(1))
+    send({ kind: 'permission-withdrawn', permissionId: 'p1' })
+    send({ kind: 'done', output: '改好了' })
+    const text = await stream
+    expect(asked[0].aborted).toBe(true)
+    expect(text).toContain('已在别处回答：编辑 README.md')
+    expect(requests.map(([action]) => action)).not.toContain('agent.permission')
+
+    // Withdrawn before OpenTeam got to ask: no question at all.
+    const early = setup([], [])
+    const quiet = { ask: vi.fn(async (_context: unknown, question: { kind: string }, signal?: AbortSignal) => question.kind === 'run' ? 'allow' : (signal?.aborted ? undefined : 'ok')) }
+    const second = createLocalAgentClient({ control: early.control, approvals: quiet, getLanguage: () => 'zh-CN' })
+    const run = collect(second.stream({ model, prompt: '改', context }))
+    await vi.waitFor(() => expect(early.control.onAgentEvents).toHaveBeenCalled())
+    const deliver = early.control.onAgentEvents.mock.calls[0][1]
+    deliver(permission)
+    deliver({ kind: 'permission-withdrawn', permissionId: 'p1' })
+    deliver({ kind: 'done', output: '改好了' })
+    expect(await run).toContain('已在别处回答')
+    expect(early.requests.map(([action]) => action)).not.toContain('agent.permission')
   })
 
   it('offers to allow the runs of the whole project for a project task, and then runs without asking', async () => {

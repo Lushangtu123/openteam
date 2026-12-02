@@ -5,9 +5,9 @@ import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { createDefaultStore } from '../group/store'
 import { clearSiteLimit, recordSiteLimit, recordSiteSent, SITE_LIMIT_COOLDOWN_MS } from '../group/siteUsage'
-import type { GroupChat, GroupRole, OpenTeamStore } from '../group/types'
+import type { GroupChat, GroupRole, LocalAgentConversation, OpenTeamStore } from '../group/types'
 import { createTeamPageState } from './appState'
-import { createRolePanelView, roleHealthAdvice } from './rolePanelView'
+import { createRolePanelView, roleHealthAdvice, roleRemoteUrl } from './rolePanelView'
 import type { RolePageHealth } from './roleHealth'
 
 describe('team page role panel view boundary', () => {
@@ -592,5 +592,54 @@ describe('a member card\'s site use (网站额度提醒)', () => {
     })
     expect(withBackup.roleListEl.querySelector('.role-site-limit p')?.textContent).toBe('Kimi 从 14:05 起在限流。17:05 前由备用模型「DeepSeek API」替这个成员回答。')
     expect(render(store => recordSiteLimit(store, 'kimi', '限流', now - SITE_LIMIT_COOLDOWN_MS)).roleListEl.querySelector('.role-site-limit')).toBeNull()
+  })
+})
+
+describe('a local agent member\'s conversation on the web', () => {
+  const url = 'https://claude.ai/code/session_1'
+
+  function store(conversation?: Partial<LocalAgentConversation>, workspace = '/Users/me/app') {
+    const value = makeStoreWithRole()
+    value.settings.externalModelsById.cc = { id: 'cc', name: 'Claude Code', format: 'local-agent', baseUrl: '', apiKey: '', modelName: 'claude-code', localAgentId: 'claude-code', workspace, createdAt: 0, updatedAt: 0 }
+    Object.assign(value.rolesById['role-1'], { status: 'ready', modelSource: 'external', externalModelId: 'cc', chatSite: undefined })
+    if (conversation) value.rolesById['role-1'].localAgentConversation = { agentId: 'claude-code', workspace: '/Users/me/app', conversationId: 'c1', ...conversation }
+    return value
+  }
+
+  it('has a link only for the conversation of the member\'s agent and folder now, and only https', () => {
+    const role = (value: OpenTeamStore) => value.rolesById['role-1']
+    const withLink = store({ remoteUrl: url })
+    expect(roleRemoteUrl(role(withLink), withLink)).toBe(url)
+    const noLink = store({})
+    expect(roleRemoteUrl(role(noLink), noLink)).toBeUndefined()
+    const moved = store({ remoteUrl: url }, '/Users/me/other')
+    expect(roleRemoteUrl(role(moved), moved)).toBeUndefined()
+    const other = store({ remoteUrl: url, agentId: 'codex' })
+    expect(roleRemoteUrl(role(other), other)).toBeUndefined()
+    const unsafe = store({ remoteUrl: 'javascript:alert(1)' })
+    expect(roleRemoteUrl(role(unsafe), unsafe)).toBeUndefined()
+  })
+
+  it('offers 在网页上继续 in the member\'s menu, which opens the link', () => {
+    const value = store({ remoteUrl: url })
+    const state = createTeamPageState()
+    state.roleActionMenuRoleId = 'role-1'
+    const rolePanelEl = document.createElement('aside')
+    const roleSummaryEl = document.createElement('p')
+    const roleListEl = document.createElement('div')
+    rolePanelEl.append(roleSummaryEl, roleListEl)
+    const openUrl = vi.fn()
+    const view = createRolePanelView({
+      state, getStore: () => value, rolePanelEl, roleSummaryEl, roleListEl, iframeHost: { recoverRole: vi.fn() },
+      getCurrentChat: () => value.chatsById['chat-1'], getCurrentRoles: () => [value.rolesById['role-1']], emptyCard: () => document.createElement('div'),
+      insertMention: vi.fn(), refreshCurrentChat: vi.fn(async () => undefined), focusRoleFrame: vi.fn(), runCommand: vi.fn(async () => undefined), showError: vi.fn(), openUrl,
+    })
+    view.renderRolePanel()
+    const item = roleListEl.querySelector<HTMLButtonElement>('[data-role-remote="role-1"]')!
+    expect(item.textContent).toBe('在网页上继续')
+    expect(item.title).toBe(url)
+    expect(roleListEl.querySelector('.role-jump')).toBeNull()
+    item.click()
+    expect(openUrl).toHaveBeenCalledWith(url)
   })
 })

@@ -562,6 +562,7 @@ const UI_TRANSLATIONS: Record<string, string> = {
   '页面加载中': 'Page loading',
   '打开网站': 'Open site',
   '查看网页': 'View page',
+  '在网页上继续': 'Continue on the web',
   '重新加载': 'Reload',
   '网页 20 秒内没有连上 OpenTeam。常见原因是网站跳转到了登录页、网络不通，或者网站拒绝在这里打开。可以先在新标签页打开网站登录，再点「重新加载」。': 'The page did not connect to OpenTeam within 20 seconds. Usually the site redirected to its login page, the network is down, or the site refuses to open here. Open the site in a new tab to log in, then click Reload.',
   '这个网站还没有登录。请在新标签页打开网站登录，然后点「重新加载」。': 'You are not logged in to this site. Open the site in a new tab to log in, then click Reload.',

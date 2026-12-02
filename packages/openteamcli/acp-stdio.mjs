@@ -12,6 +12,8 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 const ACP_PROTOCOL_VERSION = 1
 const STDERR_TAIL_CHARS = 2000
 const CANCEL_GRACE_MS = 2000
+// How long a new session has to list its slash commands (Remote Control among them).
+const COMMANDS_WAIT_MS = 3000
 const MAX_READ_BYTES = 2 * 1024 * 1024
 
 export class AcpError extends Error {
@@ -80,47 +82,111 @@ function ensureRunnable(path) {
   }
 }
 
+// A Claude Code adapter (claude-agent-acp). Its sessions stay open between tasks with Remote
+// Control on, so the member's conversation can be followed and continued at claude.ai/code.
+// `agent.keepSession` says otherwise for any agent.
+export function keepsSession(agent) {
+  if (typeof agent.keepSession === 'boolean') return agent.keepSession
+  return [agent.command, ...(agent.args ?? [])].some(part => typeof part === 'string' && /claude-agent-acp(@|$)/.test(part))
+}
+
+// One prompt in a session of its own: the agent starts, answers, and ends.
 export async function runStdioAcpAgent(agent, input) {
+  const controller = new AbortController()
+  let timedOut = false
+  const timeout = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, input.timeoutMs)
+  const abort = () => controller.abort()
+  input.signal?.addEventListener('abort', abort, { once: true })
+  let session
+  try {
+    session = await openAcpSession(agent, { cwd: input.cwd, agentCwd: input.agentCwd, mode: agent.mode, signal: controller.signal })
+    ;(input.onEvent ?? (() => {}))({ kind: 'started' })
+    return await session.prompt({ prompt: input.prompt, signal: controller.signal, onEvent: input.onEvent, requestPermission: input.requestPermission })
+  } catch (error) {
+    // An agent that answers the stop at the time limit ends its prompt as cancelled: still a timeout.
+    if (timedOut) throw new AcpError('本地智能体运行超时。')
+    if (input.signal?.aborted) throw new AcpError('本地智能体运行已取消。')
+    throw error
+  } finally {
+    clearTimeout(timeout)
+    input.signal?.removeEventListener('abort', abort)
+    await session?.close()
+  }
+}
+
+/**
+ * Starts the agent and opens a session in it, which can take one prompt after another.
+ *
+ * - `conversationId`: the session to go on with (ACP `session/resume`); a new one when it cannot.
+ * - `remoteControlName`: turns on Remote Control under this name, if the agent offers
+ *   `/remote-control` (Claude Code's adapter does); `remoteUrl` is then its link.
+ * - `mode`: the mode to start in, when the session is in another.
+ * - `signal`: stops the start.
+ * - `commandsWaitMs`: how long to wait for the agent to list its slash commands.
+ *
+ * Between prompts the agent may go on working for someone else (a message typed at claude.ai):
+ * what it says then is not reported, and its permission requests wait for an answer there.
+ */
+export async function openAcpSession(agent, options) {
   if (!agent.command) throw new AcpError('缺少启动本地智能体的命令。')
-  const workspace = await realpath(input.cwd)
-  const remote = typeof input.agentCwd === 'string' && input.agentCwd.length > 0
+  const workspace = await realpath(options.cwd)
+  const remote = typeof options.agentCwd === 'string' && options.agentCwd.length > 0
   const child = spawn(agent.command, agent.args ?? [], {
     cwd: workspace,
     env: agentEnvironment(agent),
     stdio: ['pipe', 'pipe', 'pipe'],
   })
-  const onEvent = input.onEvent ?? (() => {})
   const pending = new Map()
-  const tools = new Map()
+  // The agent's permission requests not answered yet, by request id: the agent withdraws one
+  // (`$/cancel_request`) when the user answered it elsewhere.
+  const asking = new Map()
+  const closeListeners = []
   let nextId = 1
   let sessionId
-  let output = ''
   let stderrTail = ''
   let stdoutBuffer = ''
   let exited = false
+  let closed = false
   let exitError
+  // The prompt being answered for OpenTeam, and the text of an adapter command being run.
+  let run
+  let captured
+  let currentMode
+  let commands = []
+  const commandListeners = new Set()
+  let queue = Promise.resolve()
+  let waitingPrompts = 0
 
-  const exitedPromise = new Promise(resolveExit => {
-    child.on('exit', (code, signal) => {
-      exited = true
-      exitError = new AcpError(`本地智能体已退出（${signal ?? code}）${stderrTail.trim() ? `：${stderrTail.trim().slice(-400)}` : ''}`)
-      for (const entry of pending.values()) entry.reject(exitError)
-      pending.clear()
-      resolveExit(undefined)
-    })
+  let resolveExit
+  const exitedPromise = new Promise(resolveWait => { resolveExit = resolveWait })
+  function markExited(error) {
+    if (exited) return
+    exited = true
+    exitError ??= error
+    failPending(exitError)
+    for (const listener of closeListeners.splice(0)) listener()
+    resolveExit(undefined)
+  }
+  child.on('exit', (code, signal) => {
+    markExited(new AcpError(`本地智能体已退出（${signal ?? code}）${stderrTail.trim() ? `：${stderrTail.trim().slice(-400)}` : ''}`))
   })
+  // A command that cannot start has no exit to wait for.
   child.on('error', error => {
-    exitError = new AcpError(`无法启动本地智能体：${error.message}`)
-    for (const entry of pending.values()) entry.reject(exitError)
-    pending.clear()
+    if (child.pid === undefined) markExited(new AcpError(`无法启动本地智能体：${error.message}`))
+    else {
+      exitError ??= new AcpError(`无法启动本地智能体：${error.message}`)
+      failPending(exitError)
+    }
   })
   // The agent stopped reading (it quit or closed its input) while something was being written to
   // it: the write fails with EPIPE. Unhandled, that error would end the whole daemon; here it ends
-  // this run, as the agent leaving does.
+  // this session, as the agent leaving does.
   child.stdin.on('error', error => {
     exitError ??= new AcpError(`本地智能体不再接收消息（${error.code ?? error.message}）${stderrTail.trim() ? `：${stderrTail.trim().slice(-400)}` : ''}`)
-    for (const entry of pending.values()) entry.reject(exitError)
-    pending.clear()
+    failPending(exitError)
   })
   child.stderr.setEncoding('utf8')
   child.stderr.on('data', chunk => {
@@ -137,6 +203,11 @@ export async function runStdioAcpAgent(agent, input) {
       newline = stdoutBuffer.indexOf('\n')
     }
   })
+
+  function failPending(error) {
+    for (const entry of pending.values()) entry.reject(error)
+    pending.clear()
+  }
 
   function send(message) {
     if (exited || !child.stdin.writable) return
@@ -177,50 +248,73 @@ export async function runStdioAcpAgent(agent, input) {
   }
 
   function handleNotification(message) {
+    if (message.method === '$/cancel_request') {
+      asking.get(message.params?.requestId)?.abort()
+      return
+    }
     if (message.method !== 'session/update') return
     const update = message.params?.update
     if (!update || typeof update !== 'object') return
     switch (update.sessionUpdate) {
+      case 'available_commands_update':
+        commands = Array.isArray(update.availableCommands) ? update.availableCommands.map(command => command?.name).filter(name => typeof name === 'string') : []
+        for (const listener of commandListeners) listener()
+        return
+      case 'current_mode_update':
+        if (typeof update.currentModeId === 'string') currentMode = update.currentModeId
+        return
       case 'agent_message_chunk': {
         const text = textOf(update.content)
-        if (text) {
-          output += text
-          onEvent({ kind: 'text', text })
+        if (!text) return
+        if (captured !== undefined) captured += text
+        else if (run) {
+          run.output += text
+          run.onEvent({ kind: 'text', text })
         }
         return
       }
       case 'tool_call':
       case 'tool_call_update': {
+        if (!run) return
         const id = String(update.toolCallId ?? '')
-        const known = tools.get(id) ?? {}
+        const known = run.tools.get(id) ?? {}
         const tool = {
           id,
           title: typeof update.title === 'string' && update.title ? update.title : known.title ?? '',
           toolKind: typeof update.kind === 'string' ? update.kind : known.toolKind,
           status: typeof update.status === 'string' ? update.status : known.status ?? 'pending',
         }
-        tools.set(id, tool)
-        onEvent({ kind: 'tool', ...tool })
+        run.tools.set(id, tool)
+        run.onEvent({ kind: 'tool', ...tool })
         return
       }
       case 'plan':
-        onEvent({ kind: 'plan', entries: Array.isArray(update.entries) ? update.entries.map(entry => ({ content: String(entry?.content ?? ''), status: String(entry?.status ?? '') })) : [] })
+        run?.onEvent({ kind: 'plan', entries: Array.isArray(update.entries) ? update.entries.map(entry => ({ content: String(entry?.content ?? ''), status: String(entry?.status ?? '') })) : [] })
         return
       default:
     }
   }
 
   async function answerAgentRequest(message) {
+    const onEvent = run?.onEvent ?? (() => {})
     try {
       switch (message.method) {
         case 'session/request_permission': {
+          // Asked while no prompt of OpenTeam's runs: for work someone asked at claude.ai, who
+          // answers it there.
+          if (!run) return
           const options = Array.isArray(message.params?.options) ? message.params.options.map(option => ({
             optionId: String(option?.optionId ?? ''),
             name: String(option?.name ?? option?.optionId ?? ''),
             kind: String(option?.kind ?? ''),
           })).filter(option => option.optionId) : []
           const toolCall = message.params?.toolCall && typeof message.params.toolCall === 'object' ? message.params.toolCall : {}
-          const chosen = input.requestPermission ? await input.requestPermission({ toolCall, options }) : undefined
+          const withdrawn = new AbortController()
+          asking.set(message.id, withdrawn)
+          const chosen = run.requestPermission ? await run.requestPermission({ toolCall, options, signal: withdrawn.signal }).finally(() => asking.delete(message.id)) : undefined
+          asking.delete(message.id)
+          // Answered elsewhere: the agent no longer waits for this answer.
+          if (withdrawn.signal.aborted) return
           const valid = chosen && options.some(option => option.optionId === chosen)
           send({ id: message.id, result: { outcome: valid ? { outcome: 'selected', optionId: chosen } : { outcome: 'cancelled' } } })
           return
@@ -259,22 +353,106 @@ export async function runStdioAcpAgent(agent, input) {
     }
   }
 
-  let timedOut = false
-  const timeout = setTimeout(() => {
-    timedOut = true
-    void stop()
-  }, input.timeoutMs)
-  const abort = () => void stop()
-  input.signal?.addEventListener('abort', abort, { once: true })
+  async function close() {
+    if (closed) return exitedPromise
+    closed = true
+    if (!exited) {
+      child.stdin.end()
+      await Promise.race([exitedPromise, new Promise(resolveWait => setTimeout(resolveWait, 500))])
+      if (!exited) child.kill()
+    }
+    await exitedPromise
+  }
 
-  // Asks the agent to stop, then ends its process.
-  async function stop() {
-    if (sessionId) send({ method: 'session/cancel', params: { sessionId } })
-    await Promise.race([exitedPromise, new Promise(resolveWait => setTimeout(resolveWait, CANCEL_GRACE_MS))])
-    if (!exited) child.kill()
+  async function setMode(mode) {
+    try {
+      await request('session/set_mode', { sessionId, modeId: mode })
+      currentMode = mode
+    } catch (error) {
+      throw new AcpError(`没能让本地智能体进入「${mode}」模式，所以没有开始执行：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  // Whether the agent offers this slash command; it lists them just after the session opens.
+  function offers(name) {
+    if (commands.includes(name)) return Promise.resolve(true)
+    return new Promise(resolveOffer => {
+      const done = value => {
+        clearTimeout(timer)
+        commandListeners.delete(listener)
+        resolveOffer(value)
+      }
+      const listener = () => {
+        if (commands.includes(name)) done(true)
+      }
+      const timer = setTimeout(() => done(false), options.commandsWaitMs ?? COMMANDS_WAIT_MS)
+      commandListeners.add(listener)
+    })
+  }
+
+  // `/remote-control <name>`: the adapter answers with the session's link.
+  async function startRemoteControl(name) {
+    if (!(await offers('remote-control'))) return undefined
+    captured = ''
+    try {
+      await request('session/prompt', { sessionId, prompt: [{ type: 'text', text: `/remote-control ${name.replace(/\s+/g, ' ').trim()}` }] })
+      return captured.match(/https:\/\/[^\s)>\]]+/)?.[0]
+    } catch {
+      return undefined
+    } finally {
+      captured = undefined
+    }
+  }
+
+  async function promptNow(input) {
+    if (closed || exitError) throw exitError ?? new AcpError('本地智能体的会话已经关闭。')
+    if (input.signal?.aborted) throw new AcpError('本地智能体运行已取消。')
+    if (input.mode) await setMode(input.mode)
+    run = { onEvent: input.onEvent ?? (() => {}), requestPermission: input.requestPermission, output: '', tools: new Map() }
+    const current = run
+    let settled = false
+    let timedOut = false
+    // Asks the agent to stop; one that does not stop is ended.
+    const stop = () => {
+      send({ method: 'session/cancel', params: { sessionId } })
+      setTimeout(() => {
+        if (!settled) void close()
+      }, CANCEL_GRACE_MS)
+    }
+    const timeout = input.timeoutMs ? setTimeout(() => {
+      timedOut = true
+      stop()
+    }, input.timeoutMs) : undefined
+    input.signal?.addEventListener('abort', stop, { once: true })
+    try {
+      const result = await request('session/prompt', { sessionId, prompt: [{ type: 'text', text: input.prompt }] })
+      if (timedOut) throw new AcpError('本地智能体运行超时。')
+      if (input.signal?.aborted) throw new AcpError('本地智能体运行已取消。')
+      return { output: current.output, stopReason: typeof result?.stopReason === 'string' ? result.stopReason : 'end_turn', tools: [...current.tools.values()] }
+    } catch (error) {
+      if (timedOut) throw new AcpError('本地智能体运行超时。')
+      if (input.signal?.aborted) throw new AcpError('本地智能体运行已取消。')
+      throw loginError(error)
+    } finally {
+      settled = true
+      clearTimeout(timeout)
+      input.signal?.removeEventListener('abort', stop)
+      run = undefined
+    }
   }
 
   let authMethods = []
+  function loginError(error) {
+    if (error instanceof AcpError && ((error.code === AUTH_REQUIRED_CODE && /auth/i.test(error.message)) || /authentication required|not logged in|please run \/login/i.test(error.message))) {
+      return new AcpError(loginHint(authMethods), AUTH_REQUIRED_CODE)
+    }
+    return error
+  }
+
+  const stopOpening = () => void close()
+  options.signal?.addEventListener('abort', stopOpening, { once: true })
+  let continued = false
+  let remoteUrl
   try {
     const initialized = await request('initialize', {
       protocolVersion: ACP_PROTOCOL_VERSION,
@@ -282,38 +460,86 @@ export async function runStdioAcpAgent(agent, input) {
       clientInfo: { name: 'OpenTeam', version: '0.1.0' },
     })
     authMethods = Array.isArray(initialized?.authMethods) ? initialized.authMethods : []
-    const session = await request('session/new', { cwd: remote ? input.agentCwd : workspace, mcpServers: [] })
-    sessionId = typeof session?.sessionId === 'string' ? session.sessionId : undefined
-    if (!sessionId) throw new AcpError('本地智能体没有开始会话。')
-    if (agent.mode && session?.modes?.currentModeId !== agent.mode) {
-      // The run does not start in a mode the user did not choose (one that acts without asking).
+    const cwd = remote ? options.agentCwd : workspace
+    let session
+    if (options.conversationId) {
       try {
-        await request('session/set_mode', { sessionId, modeId: agent.mode })
+        session = await request('session/resume', { sessionId: options.conversationId, cwd, mcpServers: [] })
+        sessionId = options.conversationId
+        continued = true
       } catch (error) {
-        throw new AcpError(`没能让本地智能体进入「${agent.mode}」模式，所以没有开始执行：${error instanceof Error ? error.message : String(error)}`)
+        // Not logged in: a new session would fail the same way. Otherwise the conversation is gone
+        // (or the agent cannot go on with one), and the member starts a new one.
+        if (loginError(error) !== error || exitError) throw error
       }
     }
-    onEvent({ kind: 'started' })
-    const result = await request('session/prompt', { sessionId, prompt: [{ type: 'text', text: input.prompt }] })
-    // An agent that answers the stop at the time limit ends its prompt as cancelled: still a timeout.
-    if (timedOut) throw new AcpError('本地智能体运行超时。')
-    if (input.signal?.aborted) throw new AcpError('本地智能体运行已取消。')
-    return { output, stopReason: typeof result?.stopReason === 'string' ? result.stopReason : 'end_turn', tools: [...tools.values()] }
+    if (!sessionId) {
+      session = await request('session/new', { cwd, mcpServers: [] })
+      sessionId = typeof session?.sessionId === 'string' ? session.sessionId : undefined
+      if (!sessionId) throw new AcpError('本地智能体没有开始会话。')
+    }
+    currentMode = typeof session?.modes?.currentModeId === 'string' ? session.modes.currentModeId : undefined
+    if (options.remoteControlName) remoteUrl = await startRemoteControl(options.remoteControlName)
+    // The run does not start in a mode the user did not choose (one that acts without asking).
+    // Turning on Remote Control can change the mode without saying so.
+    if (options.mode && (options.remoteControlName || currentMode !== options.mode)) await setMode(options.mode)
   } catch (error) {
-    if (timedOut) throw new AcpError('本地智能体运行超时。')
-    if (input.signal?.aborted) throw new AcpError('本地智能体运行已取消。')
-    if (error instanceof AcpError && ((error.code === AUTH_REQUIRED_CODE && /auth/i.test(error.message)) || /authentication required|not logged in|please run \/login/i.test(error.message))) {
-      throw new AcpError(loginHint(authMethods), AUTH_REQUIRED_CODE)
-    }
-    throw error
+    await close()
+    if (options.signal?.aborted) throw new AcpError('本地智能体运行已取消。')
+    throw loginError(error)
   } finally {
-    clearTimeout(timeout)
-    input.signal?.removeEventListener('abort', abort)
-    if (!exited) {
-      child.stdin.end()
-      await Promise.race([exitedPromise, new Promise(resolveWait => setTimeout(resolveWait, 500))])
-      if (!exited) child.kill()
-    }
+    options.signal?.removeEventListener('abort', stopOpening)
+  }
+
+  return {
+    sessionId,
+    continued,
+    remoteUrl,
+    get alive() {
+      return !closed && !exited && !exitError
+    },
+    get busy() {
+      return Boolean(run) || waitingPrompts > 0
+    },
+    get mode() {
+      return currentMode
+    },
+    // One prompt after another: a prompt waits for the one before it to end.
+    // `input.mode`: the mode to answer it in, set each time (the user may have chosen another at
+    // claude.ai, or Remote Control may have changed it).
+    async prompt(input) {
+      const before = queue
+      let release
+      queue = new Promise(resolveTurn => { release = resolveTurn })
+      const waits = Boolean(run) || waitingPrompts > 0
+      const busy = { kind: 'tool', id: 'busy', title: '等这位成员上一个任务做完' }
+      waitingPrompts += 1
+      try {
+        if (waits) {
+          input.onEvent?.({ ...busy, status: 'pending' })
+          // A run cancelled while it waits does not wait any longer.
+          await Promise.race([before, new Promise(resolveAbort => input.signal?.addEventListener('abort', resolveAbort, { once: true }))])
+          input.onEvent?.({ ...busy, status: 'completed' })
+        }
+      } finally {
+        waitingPrompts -= 1
+      }
+      let started = false
+      try {
+        if (input.signal?.aborted) throw new AcpError('本地智能体运行已取消。')
+        started = true
+        return await promptNow(input)
+      } finally {
+        // A run cancelled while it waited starts nothing; the next one still waits for the one before.
+        if (started) release()
+        else void before.then(release)
+      }
+    },
+    onClose(listener) {
+      if (exited) listener()
+      else closeListeners.push(listener)
+    },
+    close,
   }
 }
 

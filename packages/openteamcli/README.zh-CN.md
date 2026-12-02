@@ -95,7 +95,7 @@ Antigravity 不是 ACP 程序：守护进程直接和打开着的 Antigravity �
 
 ## 在 Codex 应用里查看 Codex 成员的工作
 
-Codex 成员的对话会出现在 Codex 桌面应用里，可以在那里查看它做了什么，也可以接着和它对话。Codex 的 ACP 适配器开对话时不说明对话从哪里来，而 Codex 应用只列出标为用户开的对话；所以守护进程启动这个适配器时，让它经过一个小中转（`codex-relay.mjs`），给每个新对话加上「来自用户」，其他内容原样转发。想用自己的 codex，在智能体的 `--env` 里设置 `CODEX_PATH` 即可。Claude Code 的运行记录是普通的 Claude Code 会话，存在 `~/.claude/projects/<文件夹>` 下，在那个文件夹里运行 `claude --resume` 就能看到；Claude 桌面应用只列出它自己开的会话。
+Codex 成员的对话会出现在 Codex 桌面应用里，可以在那里查看它做了什么，也可以接着和它对话。Codex 的 ACP 适配器开对话时不说明对话从哪里来，而 Codex 应用只列出标为用户开的对话；所以守护进程启动这个适配器时，让它经过一个小中转（`codex-relay.mjs`），给每个新对话加上「来自用户」，其他内容原样转发。想用自己的 codex，在智能体的 `--env` 里设置 `CODEX_PATH` 即可。Claude Code 成员在任务之间一直开着同一个 Claude Code 会话，并打开了 Remote Control：在成员菜单里点「在网页上继续」，就能在 claude.ai/code 打开这段对话，看它做了什么，也可以接着和它说话；下一个任务也在同一段对话里进行（守护进程重启后会接上原来的对话，链接不变）。会话关着的时候在网页上发的消息会先排队，接上后送到。它要你确认的操作在 OpenTeam 和网页上都会出现，在哪边点都行；在网页上点了，OpenTeam 里的卡片会收回，回复里写「已在别处回答」。每个任务开始前都会把它切回「每次都问」的模式。想每个任务单独开一个会话，在智能体配置里写 `"keepSession": false`。这些会话也是普通的 Claude Code 会话，存在 `~/.claude/projects/<文件夹>` 下，在那个文件夹里运行 `claude --resume` 也能看到。
 
 ## 远程智能体（通过 SSH）
 

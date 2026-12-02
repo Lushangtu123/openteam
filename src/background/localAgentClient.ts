@@ -107,12 +107,15 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
     const agentId = model.localAgentId!
     const saved = await deps.conversations?.get(context).catch(() => undefined)
     const conversationId = saved && saved.agentId === agentId && saved.workspace === model.workspace ? saved.conversationId : undefined
-    let keptConversationId = conversationId
-    const keepConversation = (id: string | undefined) => {
-      if (!id || id === keptConversationId) return
-      keptConversationId = id
-      void deps.conversations?.save(context, { agentId, workspace: model.workspace, conversationId: id }).catch(() => {})
+    let kept = saved && conversationId ? { conversationId, remoteUrl: saved.remoteUrl } : undefined
+    const keepConversation = (id: string | undefined, remoteUrl: string | undefined) => {
+      if (!id || (id === kept?.conversationId && remoteUrl === kept?.remoteUrl)) return
+      kept = { conversationId: id, remoteUrl }
+      void deps.conversations?.save(context, { agentId, workspace: model.workspace, conversationId: id, ...(remoteUrl ? { remoteUrl } : {}) }).catch(() => {})
     }
+    // Questions the user can also answer elsewhere (claude.ai), by permission id: withdrawn there.
+    const openQuestions = new Map<string, AbortController>()
+    const pendingTitles = new Map<string, string>()
     const started = await deps.control.request('agent.run', { agentId, prompt: input.prompt, cwd: model.workspace, timeoutMs: limitMinutes * 60_000, title, ...(conversationId ? { conversationId } : {}) })
     if (!started.ok) throw new Error([started.error?.message ?? '本机智能体没有启动', started.error?.hint].filter(Boolean).join(' '))
     const runId = (started.data as { runId?: unknown } | undefined)?.runId
@@ -156,7 +159,7 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
       }
       switch (event.kind) {
         case 'started':
-          keepConversation(event.conversationId)
+          keepConversation(event.conversationId, event.remoteUrl)
           return
         case 'text':
           wroteText = true
@@ -173,11 +176,28 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
         case 'file':
           if (event.action === 'write') push(`\n\n> 📝 ${en ? 'Wrote' : '已写入'} ${event.path}\n\n`)
           return
-        case 'permission':
-          void answerPermission(runId, event)
+        case 'permission': {
+          // Registered at once: the user may answer it at claude.ai before OpenTeam asks.
+          const withdrawn = new AbortController()
+          openQuestions.set(event.permissionId, withdrawn)
+          pendingTitles.set(event.permissionId, event.title)
+          void answerPermission(runId, event, withdrawn).finally(() => {
+            openQuestions.delete(event.permissionId)
+            pendingTitles.delete(event.permissionId)
+          })
           return
+        }
+        case 'permission-withdrawn': {
+          // Answered at claude.ai: the agent goes on with that answer, and waits for none here.
+          const question = openQuestions.get(event.permissionId)
+          if (!question || question.signal.aborted) return
+          const title = pendingTitles.get(event.permissionId) ?? ''
+          question.abort()
+          push(en ? `\n\n> Answered elsewhere: ${title}\n\n` : `\n\n> 已在别处回答：${title}\n\n`)
+          return
+        }
         case 'done':
-          keepConversation(event.conversationId)
+          keepConversation(event.conversationId, event.remoteUrl)
           // Stopped without the user asking: at the run time limit (a daemon before CLI 0.6.1 ends
           // such a run as done, cancelled), or by the agent itself.
           if (event.stopReason === 'cancelled' && !signal?.aborted) {
@@ -196,13 +216,16 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
       }
     })
 
-    async function answerPermission(id: string, event: Extract<LocalAgentEvent, { kind: 'permission' }>): Promise<void> {
+    async function answerPermission(id: string, event: Extract<LocalAgentEvent, { kind: 'permission' }>, withdrawn: AbortController): Promise<void> {
+      // Answered at claude.ai (said in the reply when it was withdrawn).
+      const answeredElsewhere = () => withdrawn.signal.aborted && !signal?.aborted
       // Reading or editing let through for the rest of the project (projectRunGrants.ts): answered
       // with the agent's "allow this once", so the grant stays OpenTeam's and 收回 can take it back.
       const toolKind = projectToolKind(event.toolKind)
       const allowOnce = event.options.find(option => option.kind === 'allow_once') ?? event.options.find(option => option.kind === 'allow_always')
       const grant = toolKind && allowOnce ? await deps.projectRuns?.checkTool(context!, toolKind) : undefined
       const kindLabel = toolKind === 'read' ? (en ? 'reading and searching' : '读取和搜索') : (en ? 'editing files' : '编辑文件')
+      if (answeredElsewhere()) return
       if (grant === 'allowed' && allowOnce) {
         push(en ? `\n\n> ✅ Allowed for this project (${kindLabel}): ${event.title}\n\n` : `\n\n> ✅ 项目授权（${kindLabel}）：${event.title}\n\n`)
         await tellAgent(id, event.permissionId, allowOnce.optionId)
@@ -221,15 +244,20 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
       const editNote = offered && toolKind === 'edit'
         ? (en ? `"Allow editing files for this project": it no longer asks you before changing a file in this project. Its file tools follow its own rules, not OpenTeam's folder.` : '选「这个项目里都允许编辑文件」，之后它在这个项目里改文件不再问你。它的文件工具只受它自己的规则约束，不受 OpenTeam 的文件夹限制。')
         : undefined
+      const onRunAbort = () => withdrawn.abort()
+      if (signal?.aborted) withdrawn.abort()
+      else signal?.addEventListener('abort', onRunAbort, { once: true })
       const optionId = await deps.approvals.ask(context!, {
         kind: 'permission',
         title: en ? `${who} wants to: ${event.title}` : `「${who}」想要：${event.title}`,
         detail: [kindLine, editNote].filter(Boolean).join('\n') || undefined,
         options,
-      }, signal).finally(() => {
+      }, withdrawn.signal).finally(() => {
         waitingForUser -= 1
+        signal?.removeEventListener('abort', onRunAbort)
         touch()
       })
+      if (answeredElsewhere()) return
       if (optionId === PROJECT_TOOLS_OPTION && toolKind && allowOnce) {
         await deps.projectRuns?.allowTool(context!, toolKind)
         push(en ? `\n\n> ✅ Allow ${kindLabel} for this project: ${event.title}\n\n` : `\n\n> ✅ 这个项目里都允许${kindLabel}：${event.title}\n\n`)
@@ -243,7 +271,8 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
 
     async function tellAgent(id: string, permissionId: string, optionId: string | undefined): Promise<void> {
       const answered = await deps.control.request('agent.permission', { runId: id, permissionId, ...(optionId ? { optionId } : {}) })
-      if (!answered.ok && !signal?.aborted) fail(new Error(answered.error?.message ?? '没能把你的决定告诉本机智能体'))
+      // Answered at claude.ai just before: the agent no longer needed this answer.
+      if (!answered.ok && !signal?.aborted && !openQuestions.get(permissionId)?.signal.aborted) fail(new Error(answered.error?.message ?? '没能把你的决定告诉本机智能体'))
     }
 
     const onAbort = () => void deps.control.request('agent.cancel', { runId })

@@ -621,6 +621,9 @@ export interface LocalAgentConversation {
   agentId: string
   workspace: string
   conversationId: string
+  // Where the user can follow and continue the conversation (Claude Code: its Remote Control
+  // link at claude.ai, live while the daemon keeps the session open).
+  remoteUrl?: string
 }
 
 export interface GroupRole {
@@ -633,8 +636,8 @@ export interface GroupRole {
   // (src/group/teamHandbooks.ts): the handbook's id and length.
   handbookSent?: string
   handbookPending?: { messageId: string; key: string }
-  // A local agent member's conversation in its agent's own app (Antigravity), which its next task
-  // goes on in: for that agent and folder only.
+  // A local agent member's conversation in its agent's own app (Antigravity, Claude Code), which
+  // its next task goes on in: for that agent and folder only.
   localAgentConversation?: LocalAgentConversation
   id: string
   chatId: string

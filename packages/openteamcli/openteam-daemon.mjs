@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { dirname, posix, resolve } from 'node:path'
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
-import { runStdioAcpAgent } from './acp-stdio.mjs'
+import { AcpError, keepsSession, openAcpSession, runStdioAcpAgent } from './acp-stdio.mjs'
 import { runAntigravityAgent } from './antigravity.mjs'
 import { createDaemonLogFile, endedWithoutRecord } from './daemon-log.mjs'
 
@@ -37,6 +37,10 @@ export async function createControlDaemon(options = {}) {
   const agentConfigPath = options.agentConfigPath ?? DEFAULT_AGENT_CONFIG_PATH
   const currentAgents = () => normalizeAcpAgents(options.acpAgents ?? safeReadAgentConfig(agentConfigPath, log))
   const agentRuns = new Map()
+  // Claude Code members' sessions, kept open between tasks with Remote Control on (by
+  // keptSessionKey); the least recently used one closes when there are too many.
+  const keptSessions = new Map()
+  const maxKeptSessions = options.maxKeptSessions ?? MAX_KEPT_SESSIONS
   let extension
 
   function log(event, details = {}) {
@@ -451,18 +455,26 @@ export async function createControlDaemon(options = {}) {
     // Antigravity asks for its approvals in its own app (antigravity.mjs).
     const running = agent.type === 'antigravity'
       ? runAntigravityAgent(agent, { prompt, cwd, title: readString(payload.title), conversationId: readString(payload.conversationId), timeoutMs, signal: controller.signal, onEvent: emit }, options.antigravity)
-      : runStdioAcpAgent(agent, {
+      : (keepsSession(agent) ? runKeptSession : runStdioAcpAgent)(agent, {
           prompt,
           cwd,
           ...agentFolder(agent, cwd),
+          title: readString(payload.title),
+          conversationId: readString(payload.conversationId),
           timeoutMs,
           signal: controller.signal,
           onEvent: emit,
-          // The user answers in OpenTeam; the run waits until then.
-          requestPermission: ({ toolCall, options }) => new Promise(resolvePermission => {
+          // The user answers in OpenTeam; the run waits until then, or until the user answers it
+          // elsewhere (at claude.ai, for a session with Remote Control on).
+          requestPermission: ({ toolCall, options, signal }) => new Promise(resolvePermission => {
             const permissionId = newRunId('permission')
             run.permissions.set(permissionId, resolvePermission)
             controller.signal.addEventListener('abort', () => resolvePermission(undefined), { once: true })
+            signal?.addEventListener('abort', () => {
+              if (!run.permissions.delete(permissionId)) return
+              emit({ kind: 'permission-withdrawn', permissionId })
+              resolvePermission(undefined)
+            }, { once: true })
             emit({
               kind: 'permission',
               permissionId,
@@ -477,8 +489,9 @@ export async function createControlDaemon(options = {}) {
         run.status = 'completed'
         run.output = result.output
         if (result.conversationId) run.conversationId = result.conversationId
-        // The agent's own conversation (Antigravity), for the extension to go on in it next time.
-        emit({ kind: 'done', output: result.output, stopReason: result.stopReason, ...(result.conversationId ? { conversationId: result.conversationId } : {}) })
+        // The agent's own conversation (Antigravity, Claude Code), for the extension to go on in it
+        // next time, and its link at claude.ai.
+        emit({ kind: 'done', output: result.output, stopReason: result.stopReason, ...(result.conversationId ? { conversationId: result.conversationId } : {}), ...(result.remoteUrl ? { remoteUrl: result.remoteUrl } : {}) })
       })
       .catch(error => {
         run.status = controller.signal.aborted ? 'cancelled' : 'failed'
@@ -495,8 +508,87 @@ export async function createControlDaemon(options = {}) {
     return success(requestId, { runId: run.id })
   }
 
+  // A task for a member whose session stays open: the member's open session, else its
+  // conversation resumed in a new one (or a new conversation), with Remote Control on.
+  async function runKeptSession(agent, input) {
+    const onEvent = input.onEvent ?? (() => {})
+    const fingerprint = JSON.stringify([agent.command, agent.args ?? [], agent.env ?? {}, input.agentCwd ?? ''])
+    const savedKey = input.conversationId ? keptSessionKey(agent.id, fingerprint, input.cwd, input.conversationId) : undefined
+    let entry = savedKey ? keptSessions.get(savedKey) : undefined
+    let session = entry ? await entry.opening.catch(() => undefined) : undefined
+    if (!session?.alive) {
+      // Starting can hang (npx fetching the adapter): it counts toward the run's time limit.
+      const opening = new AbortController()
+      let timedOut = false
+      const timer = setTimeout(() => {
+        timedOut = true
+        opening.abort()
+      }, input.timeoutMs)
+      const stopOpening = () => opening.abort()
+      input.signal?.addEventListener('abort', stopOpening, { once: true })
+      const started = openAcpSession(agent, {
+        cwd: input.cwd,
+        agentCwd: input.agentCwd,
+        conversationId: input.conversationId,
+        remoteControlName: input.title ?? 'OpenTeam',
+        mode: agent.mode,
+        signal: opening.signal,
+      })
+      // A second task for the member while this one starts waits for the same session.
+      entry = { opening: started, lastUsed: Date.now() }
+      if (savedKey) keptSessions.set(savedKey, entry)
+      try {
+        session = await started
+      } catch (error) {
+        if (savedKey && keptSessions.get(savedKey) === entry) keptSessions.delete(savedKey)
+        if (timedOut) throw new AcpError('本地智能体运行超时。')
+        throw error
+      } finally {
+        clearTimeout(timer)
+        input.signal?.removeEventListener('abort', stopOpening)
+      }
+      entry.session = session
+      const key = keptSessionKey(agent.id, fingerprint, input.cwd, session.sessionId)
+      if (savedKey && savedKey !== key && keptSessions.get(savedKey) === entry) keptSessions.delete(savedKey)
+      keptSessions.set(key, entry)
+      const opened = session
+      opened.onClose(() => {
+        if (keptSessions.get(key) === entry) keptSessions.delete(key)
+        log('agent:session-close', { agentId: agent.id, conversationId: opened.sessionId })
+      })
+      log('agent:session-open', { agentId: agent.id, conversationId: session.sessionId, continued: session.continued, remoteControl: Boolean(session.remoteUrl) })
+      closeExtraSessions()
+    }
+    entry.lastUsed = Date.now()
+    onEvent({
+      kind: 'started',
+      conversationId: session.sessionId,
+      ...(session.sessionId === input.conversationId ? { continued: true } : {}),
+      ...(session.remoteUrl ? { remoteUrl: session.remoteUrl } : {}),
+    })
+    try {
+      const result = await session.prompt({ ...input, mode: agent.mode })
+      return { ...result, conversationId: session.sessionId, ...(session.remoteUrl ? { remoteUrl: session.remoteUrl } : {}) }
+    } finally {
+      entry.lastUsed = Date.now()
+    }
+  }
+
+  // Closes the least recently used idle sessions beyond the limit. A member whose session closed
+  // resumes it with its next task; until then, what is typed at claude.ai waits there.
+  function closeExtraSessions() {
+    const open = [...new Set(keptSessions.values())].filter(entry => entry.session?.alive)
+    let extra = open.length - maxKeptSessions
+    for (const entry of open.filter(item => !item.session.busy).sort((left, right) => left.lastUsed - right.lastUsed)) {
+      if (extra <= 0) break
+      void entry.session.close()
+      extra -= 1
+    }
+  }
+
   async function close() {
     for (const run of agentRuns.values()) if (run.status === 'running') run.cancel?.()
+    await Promise.all([...new Set(keptSessions.values())].map(entry => entry.session?.close()))
     for (const entry of pending.values()) clearTimeout(entry.timeout)
     pending.clear()
     extension?.socket.destroy()
@@ -539,6 +631,13 @@ function normalizeCommand(raw) {
   }
 }
 
+// Members' sessions kept open at once (each is a Claude Code process).
+const MAX_KEPT_SESSIONS = 6
+
+function keptSessionKey(agentId, fingerprint, cwd, conversationId) {
+  return JSON.stringify([agentId, fingerprint, cwd, conversationId])
+}
+
 // Claude Code entries saved before `mode` existed start in `default` (it asks before each edit and
 // command) rather than the adapter's own `auto`; `"mode": "auto"` in the entry keeps auto.
 const CLAUDE_ADAPTER = '@agentclientprotocol/claude-agent-acp'
@@ -559,6 +658,8 @@ export function normalizeAcpAgents(raw) {
         args: Array.isArray(item.args) ? item.args.filter(arg => typeof arg === 'string') : [],
         // Antigravity: the model it works with (a label as the app shows it, or a model id).
         ...(type === 'antigravity' && readString(item.model) ? { model: readString(item.model) } : {}),
+        // Whether a member's session stays open between its tasks (Claude Code's adapter: yes).
+        ...(typeof item.keepSession === 'boolean' ? { keepSession: item.keepSession } : {}),
         mode: readString(item.mode) ?? (Array.isArray(item.args) && item.args.some(arg => typeof arg === 'string' && arg.startsWith(CLAUDE_ADAPTER)) ? 'default' : undefined),
         env: item.env && typeof item.env === 'object' && !Array.isArray(item.env)
           ? Object.fromEntries(Object.entries(item.env).filter(([, value]) => typeof value === 'string'))

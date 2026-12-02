@@ -257,6 +257,9 @@ const rolePanelView = createRolePanelView({
     chrome.tabs.create({ url: getSafeSupportedChatIframeSrcForRole(undefined, role), active: true })
       .catch(error => showError(error instanceof Error ? error.message : String(error)))
   },
+  openUrl: url => {
+    chrome.tabs.create({ url, active: true }).catch(error => showError(error instanceof Error ? error.message : String(error)))
+  },
 })
 const renderRolePanel = rolePanelView.renderRolePanel
 const chatHeaderView = createChatHeaderView({
