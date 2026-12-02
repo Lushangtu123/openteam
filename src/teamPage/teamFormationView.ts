@@ -511,7 +511,9 @@ export function createTeamFormationView(deps: TeamFormationViewDependencies): Te
     const invite = button(preset ? t('让它们重新自荐', 'Let them choose again') : t('邀请它们自荐', 'Invite them to choose'), preset ? 'btn' : 'btn btn-primary')
     invite.disabled = busy || !ready || members.length < TEAM_MIN_MEMBERS
     invite.addEventListener('click', () => void inviteRound(chat.id))
-    const hint = element('p', 'team-card-hint', !ready
+    const hint = element('p', 'team-card-hint', members.length < TEAM_MIN_MEMBERS
+      ? t(`组队至少要 ${TEAM_MIN_MEMBERS} 位队员，现在只有 ${members.length} 位：先在群里再添加一位成员。`, `A team needs at least ${TEAM_MIN_MEMBERS} members and this one has ${members.length}: add another member to the group first.`)
+      : !ready
       ? t('等所有队员的网页都显示“可以发送”。', 'Wait until every member\'s page says it can send.')
       : preset
         ? t('这是保存的团队：职位和人设都在，可以直接开工。', 'This is a saved team: positions and personas are set, so it can start right away.')

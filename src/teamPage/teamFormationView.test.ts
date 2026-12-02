@@ -216,6 +216,17 @@ describe('team formation view', () => {
     expect(document.querySelector('.team-card-hint')?.textContent).toBe('等所有队员的网页都显示“可以发送”。')
   })
 
+  it('says why it cannot invite a team of one', () => {
+    const store = makeStore()
+    store.chatsById.c1.roleIds = ['r1']
+    store.chatsById.c1.teamFormation!.rounds = [['r1']]
+    for (const id of ['r2', 'r3']) delete store.rolesById[id]
+    const { view } = setup(store)
+    view.openCard('c1')
+    expect(footerButton('邀请它们自荐').disabled).toBe(true)
+    expect(document.querySelector('.team-card-hint')?.textContent).toBe('组队至少要 2 位队员，现在只有 1 位：先在群里再添加一位成员。')
+  })
+
   it('sends the first round, then the twin once the first round answered, and resolves clashes', async () => {
     const { store, view, runCommand } = setup()
     view.openCard('c1')
