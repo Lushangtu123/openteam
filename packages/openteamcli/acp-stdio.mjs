@@ -90,7 +90,9 @@ export function keepsSession(agent) {
   return [agent.command, ...(agent.args ?? [])].some(part => typeof part === 'string' && /claude-agent-acp(@|$)/.test(part))
 }
 
-// One prompt in a session of its own: the agent starts, answers, and ends.
+// One prompt, and the agent ends after it. `input.conversationId`: the member's conversation to go
+// on with (a new one when the agent cannot); the result names the conversation it went into, as
+// the started event does, for the next task.
 export async function runStdioAcpAgent(agent, input) {
   const controller = new AbortController()
   let timedOut = false
@@ -102,9 +104,10 @@ export async function runStdioAcpAgent(agent, input) {
   input.signal?.addEventListener('abort', abort, { once: true })
   let session
   try {
-    session = await openAcpSession(agent, { cwd: input.cwd, agentCwd: input.agentCwd, mode: agent.mode, signal: controller.signal })
-    ;(input.onEvent ?? (() => {}))({ kind: 'started' })
-    return await session.prompt({ prompt: input.prompt, signal: controller.signal, onEvent: input.onEvent, requestPermission: input.requestPermission })
+    session = await openAcpSession(agent, { cwd: input.cwd, agentCwd: input.agentCwd, conversationId: input.conversationId, mode: agent.mode, signal: controller.signal })
+    ;(input.onEvent ?? (() => {}))({ kind: 'started', conversationId: session.sessionId, ...(session.continued ? { continued: true } : {}) })
+    const result = await session.prompt({ prompt: input.prompt, signal: controller.signal, onEvent: input.onEvent, requestPermission: input.requestPermission })
+    return { ...result, conversationId: session.sessionId }
   } catch (error) {
     // An agent that answers the stop at the time limit ends its prompt as cancelled: still a timeout.
     if (timedOut) throw new AcpError('本地智能体运行超时。')

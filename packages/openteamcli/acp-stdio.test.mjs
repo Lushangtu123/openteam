@@ -66,6 +66,24 @@ describe('ACP over stdio', () => {
     await expect(runStdioAcpAgent(agent, { prompt: 'SLOW', cwd: workspace(), timeoutMs: 300 })).rejects.toThrow('本地智能体运行超时。')
   })
 
+  it('goes on with the member\'s conversation when the agent can, and names the conversation it went into', async () => {
+    const cwd = workspace()
+    const canResume = { ...agent, env: { MOCK_ACP_RC: '1' } }
+    const firstEvents = []
+    const first = await runStdioAcpAgent(canResume, { prompt: 'COUNT', cwd, timeoutMs: 10_000, onEvent: event => firstEvents.push(event) })
+    expect(first.conversationId).toMatch(/^session-/)
+    expect(firstEvents[0]).toEqual({ kind: 'started', conversationId: first.conversationId })
+
+    const againEvents = []
+    const again = await runStdioAcpAgent(canResume, { prompt: 'COUNT', cwd, conversationId: first.conversationId, timeoutMs: 10_000, onEvent: event => againEvents.push(event) })
+    expect(again.conversationId).toBe(first.conversationId)
+    expect(againEvents[0]).toEqual({ kind: 'started', conversationId: first.conversationId, continued: true })
+
+    // Gone, or an agent that cannot go on with one: a new conversation, named for next time.
+    expect((await runStdioAcpAgent(canResume, { prompt: 'COUNT', cwd, conversationId: 'gone', timeoutMs: 10_000 })).conversationId).not.toBe('gone')
+    expect((await runStdioAcpAgent(agent, { prompt: 'COUNT', cwd, conversationId: 'old', timeoutMs: 10_000 })).conversationId).toBe('session-1')
+  })
+
   it('cancels a running prompt', async () => {
     const controller = new AbortController()
     const run = runStdioAcpAgent(agent, { prompt: 'SLOW', cwd: workspace(), timeoutMs: 10_000, signal: controller.signal })

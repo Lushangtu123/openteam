@@ -236,7 +236,7 @@ export async function createControlDaemon(options = {}) {
       const timeoutMs = readPositiveNumber(input.timeoutMs) ?? command.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS
       // From the command line nobody can answer a permission request, so the agent's requests are declined.
       const result = agent.type === 'stdio'
-        ? await runStdioAcpAgent(agent, { prompt, cwd, ...agentFolder(agent, cwd), timeoutMs, signal: controller.signal })
+        ? await runStdioAcpAgent(agent, { prompt, cwd, ...agentFolder(agent, cwd), conversationId: readString(input.conversationId), timeoutMs, signal: controller.signal })
         : agent.type === 'antigravity'
           ? await runAntigravityAgent(agent, { prompt, cwd, title: readString(input.title), conversationId: readString(input.conversationId), timeoutMs, signal: controller.signal }, options.antigravity)
           : await runWebSocketAgent(agent, { prompt, cwd, timeoutMs, signal: controller.signal })

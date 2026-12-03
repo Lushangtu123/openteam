@@ -213,6 +213,9 @@ describe('openteam local daemon', () => {
     expect(events.find(event => event.kind === 'permission')).toMatchObject({ title: '写入 hello.txt', toolKind: 'edit', options: [{ optionId: 'allow' }, { optionId: 'reject' }] })
     expect(events.find(event => event.kind === 'done').output).toContain('已写入 hello.txt。')
     expect(events.find(event => event.kind === 'done').output).toContain('（default）')
+    // The agent's conversation, for the member's next task to go on with.
+    expect(events.find(event => event.kind === 'started')).toEqual({ kind: 'started', conversationId: 'session-1' })
+    expect(events.find(event => event.kind === 'done').conversationId).toBe('session-1')
     expect(readFileSync(join(workspace, 'hello.txt'), 'utf8')).toContain('写个文件')
     expect(existsSync(join(workspace, 'hello.txt'))).toBe(true)
     extension.close()
