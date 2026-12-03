@@ -187,7 +187,9 @@ npm run verify    # 类型检查、单元测试和生产构建
 npm run package   # 构建后运行：在 release/ 里生成扩展 zip、CLI 包和校验和
 ```
 
-发布新版本时，把 `package.json` 和 `public/manifest.json` 的版本号改成一样，提交后推送标签 `v<版本>`。发布流程会核对版本号、跑完检查，并把文件附到 GitHub Release 上。
+发布新版本时运行 `npm run release -- <版本>`（`packages/openteamcli` 有改动时加上 `--cli <版本>`）。它会改好 `package.json` 和 `public/manifest.json` 的版本号、跑完检查、提交、推送、等 CI 通过、推送标签 `v<版本>`、等发布流程完成，再下载发布出来的文件和本机构建核对：校验和、文件内容、版本号，以及扩展能在无界面 Chrome 里加载。需要先登录 `gh`。每个克隆设置一次推送位置，例如 `git config openteam.releaseRemote origin` 和 `git config openteam.releaseBranches main`（也可以用 `--remote`、`--branches` 传入）。遇到问题会停下；再运行同一条命令会从停下的地方继续。
+
+手动发布：把 `package.json` 和 `public/manifest.json` 的版本号改成一样，提交后推送标签 `v<版本>`。发布流程会核对版本号、跑完检查，并把文件附到 GitHub Release 上。
 
 `npm run visual:snap -- <文件夹>` 和 `npm run visual:compare -- <之前> <之后>` 会给每个界面截图（两种界面、两种主题、三种宽度）并逐像素比较两组截图，同时对每个界面做无障碍检查。
 

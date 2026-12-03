@@ -15,6 +15,7 @@ Static extension files are in `public/`. Design docs and images are in `docs/`. 
 - `npm test`: run Vitest unit tests across `src/` and package tests.
 - `npm run verify`: run typecheck, unit tests, and build before a PR.
 - `npm run openteamcli -- doctor`: run the local CLI.
+- `npm run release -- <version> [--cli <version>]`: bump, verify, commit, push, wait for CI, tag, wait for the release workflow, and check the published files. It pushes and publishes, so run it only when a release is wanted; where it pushes comes from `git config openteam.releaseRemote` / `openteam.releaseBranches` or `--remote` / `--branches`.
 - `npm run visual:snap -- <folder>` and `npm run visual:compare -- <before> <after>`: take 132 screenshots of the built extension (both styles, both themes, three widths) and compare two sets pixel by pixel. Use them around style or layout refactors that should not change the screen. The snap run also checks every screen with axe-core (WCAG 2.2 AA) and lists problems in `a11y.txt`; keep it at zero.
 
 ## Coding Style & Naming Conventions
