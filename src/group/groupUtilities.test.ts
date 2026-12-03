@@ -286,6 +286,7 @@ describe('role template utilities', () => {
     role.memorySent = { item: 1 }
     role.memoryPending = { messageId: 'msg-1', sent: { other: 1 } }
     role.localAgentConversation = { agentId: 'antigravity', workspace: '/w', conversationId: 'ag-1' }
+    role.runsAllowed = { agentId: 'antigravity', workspace: '/w', allowedAt: 1 }
 
     updateGroupRole(store, 'role-1', { chatSite: 'chatgpt' }, 2)
 
@@ -296,6 +297,7 @@ describe('role template utilities', () => {
     expect(role.geminiConversationId).toBeUndefined()
     expect(role.geminiConversationUrl).toBeUndefined()
     expect(role.localAgentConversation).toBeUndefined()
+    expect(role.runsAllowed).toBeUndefined()
     expect(role.lastPromptMessageId).toBeUndefined()
     expect(role.lastReplyAt).toBeUndefined()
     expect(role.contextCursor).toBe(0)

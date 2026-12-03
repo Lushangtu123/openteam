@@ -3,7 +3,7 @@ import { createDefaultStore } from '../group/store'
 import type { OpenTeamStore } from '../group/types'
 import { createLocalAgentApprovals } from './localAgentApprovals'
 
-function setup() {
+function setup(hooks: { onAsked?: (...args: unknown[]) => void; onSettled?: (...args: unknown[]) => void } = {}) {
   let store: OpenTeamStore = createDefaultStore()
   store.chatsById['chat-1'] = { id: 'chat-1', name: '群', mode: 'collaborative', roleIds: ['role-1'], messageIds: [], nextMessageSeq: 1, status: 'ready', createdAt: 0, updatedAt: 0 }
   store.rolesById['role-1'] = { id: 'role-1', chatId: 'chat-1', name: '程序员', status: 'thinking', contextCursor: 0, createdAt: 0, updatedAt: 0 }
@@ -18,6 +18,7 @@ function setup() {
       return { store, result }
     },
     broadcastStoreUpdated,
+    ...hooks,
   })
   return { approvals, role: () => store.rolesById['role-1'], broadcastStoreUpdated }
 }
@@ -45,5 +46,30 @@ describe('local agent approvals', () => {
     expect(await answer).toBeUndefined()
     await vi.waitFor(() => expect(role().pendingApproval).toBeUndefined())
     await expect(approvals.decide(context, 'approval-1', 'allow')).rejects.toThrow('这个请求已经失效')
+  })
+
+  it('tells when a question is put on the page and when it leaves it, answered or dropped', async () => {
+    const onAsked = vi.fn()
+    const onSettled = vi.fn()
+    const { approvals } = setup({ onAsked, onSettled })
+    const answer = approvals.ask(context, question)
+    await vi.waitFor(() => expect(onAsked).toHaveBeenCalledWith(context, { ...question, id: 'approval-1', createdAt: 5 }))
+    expect(onSettled).not.toHaveBeenCalled()
+    await approvals.decide(context, 'approval-1', 'allow')
+    await answer
+    expect(onSettled).toHaveBeenCalledWith(context, 'approval-1')
+
+    const controller = new AbortController()
+    const dropped = approvals.ask(context, question, controller.signal)
+    await vi.waitFor(() => expect(onAsked).toHaveBeenCalledTimes(2))
+    controller.abort()
+    await dropped
+    await vi.waitFor(() => expect(onSettled).toHaveBeenCalledWith(context, 'approval-2'))
+
+    // Stopped before it reached the page: nothing to tell.
+    const early = new AbortController()
+    early.abort()
+    await approvals.ask(context, question, early.signal)
+    expect(onAsked).toHaveBeenCalledTimes(2)
   })
 })

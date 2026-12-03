@@ -326,6 +326,8 @@ export function updateGroupRole(
     forgetLibrarySent(role)
     forgetHandbookSent(role)
     delete role.localAgentConversation
+    // 这个群里都允许 was for the model it had.
+    delete role.runsAllowed
     role.status = 'pending'
     delete role.geminiConversationId
     delete role.geminiConversationUrl

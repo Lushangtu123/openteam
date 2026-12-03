@@ -13,6 +13,10 @@ export interface LocalAgentApprovalsDependencies {
   now(): number
   mutateStore<T>(mutator: (store: OpenTeamStore) => T): Promise<{ store: OpenTeamStore; result: T }>
   broadcastStoreUpdated(store: OpenTeamStore): Promise<void> | void
+  // The question is on the page, and has left it (answered, withdrawn or dropped): a desktop
+  // notification for it comes and goes (approvalNotifications.ts).
+  onAsked?(context: ApprovalContext, approval: PendingApproval): void
+  onSettled?(context: ApprovalContext, approvalId: string): void
 }
 
 export function createLocalAgentApprovals(deps: LocalAgentApprovalsDependencies) {
@@ -36,7 +40,9 @@ export function createLocalAgentApprovals(deps: LocalAgentApprovalsDependencies)
       waiting.set(id, { context, resolve })
       signal?.addEventListener('abort', () => void finish(id, undefined), { once: true })
     })
-    await setOnRole(context, { ...question, id, createdAt: deps.now() })
+    const approval = { ...question, id, createdAt: deps.now() }
+    await setOnRole(context, approval)
+    if (waiting.has(id)) deps.onAsked?.(context, approval)
     return answer
   }
 
@@ -47,6 +53,7 @@ export function createLocalAgentApprovals(deps: LocalAgentApprovalsDependencies)
     // The question leaves the page before the run goes on, so the page never gets the older state
     // after what the run does next.
     await setOnRole(entry.context, undefined, id)
+    deps.onSettled?.(entry.context, id)
     entry.resolve(optionId)
     return true
   }

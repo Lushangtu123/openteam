@@ -91,7 +91,7 @@ OPENTEAM_EXTENSION_ORIGINS=chrome-extension://<你的扩展ID> openteamcli daemo
 openteamcli agent add --preset antigravity --cwd ~/projects/app [--model "Gemini 4 Hydrogen (Low)"]
 ```
 
-Antigravity 不是 ACP 程序：守护进程直接和打开着的 Antigravity 应用对话，所以要先打开 Antigravity，否则会提示「请先打开 Antigravity 应用」。同一个群里同一位成员的任务都在 Antigravity 的同一个对话里进行，工作区就是成员的文件夹，标题是「OpenTeam · 群名 · 成员」，可以在 Antigravity 里查看它做了什么，也可以接着和它对话，它也记得之前的任务。清空群消息、换了成员的模型或文件夹、或者在 Antigravity 里删了这个对话，下次会开一个新对话。你正在 Antigravity 里用这个对话时，OpenTeam 的任务会等它空下来再发。`--model` 按 Antigravity 里显示的名字选模型，不写就用 Antigravity 的默认模型。OpenTeam 仍会在每次运行前问你「允许执行」；Antigravity 要你确认的操作在 Antigravity 应用里点，回复里会显示「在 Antigravity 里等你确认」。
+Antigravity 不是 ACP 程序：守护进程直接和打开着的 Antigravity 应用对话，所以要先打开 Antigravity，否则会提示「请先打开 Antigravity 应用」。同一个群里同一位成员的任务都在 Antigravity 的同一个对话里进行，工作区就是成员的文件夹，标题是「OpenTeam · 群名 · 成员」，可以在 Antigravity 里查看它做了什么，也可以接着和它对话，它也记得之前的任务。清空群消息、换了成员的模型或文件夹、或者在 Antigravity 里删了这个对话，下次会开一个新对话。你正在 Antigravity 里用这个对话时，OpenTeam 的任务会等它空下来再发。`--model` 按 Antigravity 里显示的名字选模型，不写就用 Antigravity 的默认模型。OpenTeam 仍会在每次运行前问你「允许执行」（也可以选「这个群里都允许」）；Antigravity 要你确认的操作在 Antigravity 应用里点，回复里会显示「在 Antigravity 里等你确认」。
 
 ## 在 Codex 应用里查看 Codex 成员的工作
 

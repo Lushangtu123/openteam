@@ -1,8 +1,9 @@
 // Runs a local agent member's prompt through the OpenTeam daemon (ACP) and streams its work as the
 // member's reply. Nothing runs before the user allows it; each permission the agent asks for (to edit
 // a file, run a command) is asked of the user too, unless the user let that kind (reading, editing)
-// through for the running project (projectRunGrants.ts). A run is never retried on its own: what an agent
-// did cannot be undone by sending it again. A run that goes quiet (a tool that does not end) says so
+// through for the running project (projectRunGrants.ts). The task itself may be allowed for the
+// running project, or for every task of the member in its group (chatRunGrants.ts). A run is never
+// retried on its own: what an agent did cannot be undone by sending it again. A run that goes quiet (a tool that does not end) says so
 // in the reply, naming the tool, and stops at the agent's 运行时限 (src/shared/localAgentLimits.ts).
 import { normalizeLanguage } from '../shared/i18n'
 import type { ControlHttpResult, ExtensionRequest, LocalAgentEvent } from '../shared/localControlProtocol'
@@ -11,6 +12,7 @@ import type { ExternalModelCompletionInput } from './externalModelClient'
 import { DEFAULT_RUN_LIMIT_MINUTES, STALL_NOTICE_MS, STALL_REPEAT_MS } from '../shared/localAgentLimits'
 import type { LocalAgentApprovals } from './localAgentApprovals'
 import { projectToolKind, type ProjectRunGrants } from './projectRunGrants'
+import type { ChatRunGrants } from './chatRunGrants'
 import { createWorkspaceQueue, type WorkspaceQueue } from './workspaceQueue'
 
 export interface LocalAgentControl {
@@ -24,6 +26,9 @@ export interface LocalAgentClientDependencies {
   // 这个项目都允许 (projectRunGrants.ts): a project's requests run without asking once it is given,
   // and the kinds of the agent's actions let through for the project are answered without asking.
   projectRuns?: Pick<ProjectRunGrants, 'check' | 'allow' | 'checkTool' | 'allowTool'>
+  // 这个群里都允许 (chatRunGrants.ts): the member's tasks in its group start without asking, while it
+  // works with the agent and folder the user allowed.
+  chatRuns?: Pick<ChatRunGrants, 'check' | 'allow'>
   getLanguage(): unknown
   // Shared by every run of this client: one agent at a time in a folder.
   workspaces?: WorkspaceQueue
@@ -81,8 +86,10 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
 
     // A request of the running project: allowed already for the whole project, or that can be offered.
     const project = await deps.projectRuns?.check(context)
-    const allowedForProject = project === 'allowed'
-    if (!allowedForProject) {
+    // Every task of this member in this group, with this agent in this folder.
+    const target = { agentId: model.localAgentId!, workspace: model.workspace }
+    const group = await deps.chatRuns?.check(context, target)
+    if (project !== 'allowed' && group !== 'allowed') {
       const runAnswer = await deps.approvals.ask(context, {
         kind: 'run',
         title: en ? `${who} wants to work in ${model.workspace}` : `「${who}」要在 ${model.workspace} 里执行这项任务`,
@@ -90,12 +97,14 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
         options: [
           { id: 'allow', label: en ? 'Allow this run' : '允许执行', kind: 'allow_once' },
           ...(project === 'can-allow' ? [{ id: 'allow-project', label: en ? 'Allow for this project' : '这个项目都允许', kind: 'allow_always' }] : []),
+          ...(group === 'can-allow' ? [{ id: 'allow-chat', label: en ? 'Allow in this group' : '这个群里都允许', kind: 'allow_always' }] : []),
           { id: 'deny', label: en ? 'Refuse' : '拒绝', kind: 'reject_once' },
         ],
       }, signal)
       throwIfAborted(signal)
       // The project may have ended while the question waited: then this run alone is allowed.
       if (runAnswer === 'allow-project') await deps.projectRuns?.allow(context)
+      else if (runAnswer === 'allow-chat') await deps.chatRuns?.allow(context, target)
       else if (runAnswer !== 'allow') throw new Error(en ? 'You refused this run.' : '你拒绝了这次执行。')
     }
 
@@ -134,7 +143,8 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
       wake?.()
     }
     // Run without a question: the reply says why.
-    if (allowedForProject) push(en ? `> ✅ ${who} may work on every task of this project\n\n` : `> ✅ 这个项目里已允许「${who}」执行任务\n\n`)
+    if (project === 'allowed') push(en ? `> ✅ ${who} may work on every task of this project\n\n` : `> ✅ 这个项目里已允许「${who}」执行任务\n\n`)
+    else if (group === 'allowed') push(en ? `> ✅ ${who} may work on every task in this group (take it back in the member's menu)\n\n` : `> ✅ 这个群里已允许「${who}」执行任务（可在成员菜单里收回）\n\n`)
     const seenTools = new Set<string>()
     let wroteText = false
     // Going quiet: the last sign of work, the tools not yet ended (by title), and the questions the

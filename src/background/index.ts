@@ -43,6 +43,8 @@ import { createMemoryHandlers } from './memoryHandlers'
 import { requireApiModelAccess } from './apiModelAccess'
 import { createExternalModelClient, type ExternalModelClient } from './externalModelClient'
 import { createLocalAgentApprovals } from './localAgentApprovals'
+import { createApprovalNotifier } from './approvalNotifications'
+import { createChatRunGrants } from './chatRunGrants'
 import { createLocalAgentClient } from './localAgentClient'
 import { createPageVisibility } from './pageVisibility'
 import { createProjectRunGrants } from './projectRunGrants'
@@ -99,6 +101,9 @@ const localAgentApprovals = createLocalAgentApprovals({
   now,
   mutateStore,
   broadcastStoreUpdated: store => broadcastStoreUpdated(store),
+  // A desktop notification while OpenTeam is not in front (approvalNotifications.ts).
+  onAsked: (context, approval) => void approvalNotifier.asked(context, approval),
+  onSettled: (context, approvalId) => approvalNotifier.settled(context, approvalId),
 })
 // 读网页: API members read pages as they answer; a new site waits on the user's answer, asked the way
 // local agents ask (webPageReader.ts).
@@ -131,6 +136,7 @@ const webSearcher = createWebSearcher({
   log,
   now,
 })
+const chatRunGrants = createChatRunGrants({ loadStore, mutateStore, broadcastStoreUpdated: store => broadcastStoreUpdated(store), now, log })
 const localAgentClient = createLocalAgentClient({
   control: {
     request: (action, payload, timeoutMs) => controlClient.request(action, payload, timeoutMs),
@@ -139,6 +145,8 @@ const localAgentClient = createLocalAgentClient({
   approvals: localAgentApprovals,
   // 这个项目都允许: a project's tasks run without a click each once the user allows it.
   projectRuns: createProjectRunGrants({ loadStore, mutateStore, broadcastStoreUpdated: store => broadcastStoreUpdated(store), log }),
+  // 这个群里都允许: a member's tasks in its group run without a click each once the user allows it.
+  chatRuns: chatRunGrants,
   getLanguage: () => cachedLanguage,
   getChatName: async chatId => (await loadStore()).chatsById[chatId]?.name,
   conversations: {
@@ -477,6 +485,17 @@ const routeMessage = createMessageRouter([
       return { ok: true }
     },
   },
+  {
+    // 收回执行许可 in the member's menu: its next task in the group is asked about again.
+    type: 'GROUP_LOCAL_AGENT_REVOKE_RUNS',
+    handler: async message => {
+      const chatId = typeof message.chatId === 'string' ? message.chatId : ''
+      const roleId = typeof message.roleId === 'string' ? message.roleId : ''
+      if (!chatId || !roleId) throw new Error('缺少成员 ID')
+      await chatRunGrants.revoke({ chatId, roleId })
+      return { ok: true }
+    },
+  },
   ...createRoleHandlers({ broadcastStoreUpdated, externalModelClient, log, newId, now, runtimeFrames, sendPrompt }),
   ...createOrchestrationHandlers({ broadcastStoreUpdated, broadcastAutoGenerateStream, externalModelClient, getChatStatusFromRoles, log, newId, now, promptDeliveryLimiter, requestRoleRecovery, runtimeFrames, sendPrompt }),
   ...createMessageHandlers({ webPageReader, webSearcher, pageVisibility, broadcastStoreUpdated, checkLinks: urls => checkLinks(urls, { fetch: (url, init) => fetch(url, init), hasAccess: pattern => chrome.permissions.contains({ origins: [pattern] }), now }), externalModelClient, getChatStatusFromRoles, imageAttachments, log, newId, now, onPromptSettled: (store, chatId, promptMessageId) => Promise.all([notifyWhenAnswered(store, chatId, promptMessageId), resultSender.onPromptSettled(store, chatId, promptMessageId)]), promptDeliveryLimiter, requestRoleRecovery, runtimeFrames, sendError, sendPrompt, sendRoleMessage }),
@@ -593,16 +612,35 @@ function teamPageTabs(): Promise<chrome.tabs.Tab[]> {
   return chrome.tabs.query({ url: `${chrome.runtime.getURL('team.html')}*` })
 }
 
+// True when an OpenTeam tab is the active tab of a focused window.
+async function isTeamPageInView(): Promise<boolean> {
+  for (const tab of await teamPageTabs()) {
+    if (!tab.active) continue
+    const window = await chrome.windows.get(tab.windowId)
+    if (window.focused && window.state !== 'minimized') return true
+  }
+  return false
+}
+
 const replyNotifier = createReplyNotifier({
   create: (id, options) => new Promise(resolve => chrome.notifications.create(id, options, resolve)),
-  async isTeamPageInView() {
-    for (const tab of await teamPageTabs()) {
-      if (!tab.active) continue
-      const window = await chrome.windows.get(tab.windowId)
-      if (window.focused && window.state !== 'minimized') return true
-    }
-    return false
+  isTeamPageInView,
+  iconUrl: chrome.runtime.getURL('icons/openteam-128.png'),
+  log,
+})
+
+// A member waiting for the user's answer (localAgentApprovals.ts), while OpenTeam is not in front.
+const approvalNotifier = createApprovalNotifier({
+  loadStore,
+  async create(id, options) {
+    if (!chrome.notifications?.create) return
+    await new Promise(resolve => chrome.notifications.create(id, options, resolve))
   },
+  async clear(id) {
+    if (!chrome.notifications?.clear) return
+    await chrome.notifications.clear(id)
+  },
+  isTeamPageInView,
   iconUrl: chrome.runtime.getURL('icons/openteam-128.png'),
   log,
 })

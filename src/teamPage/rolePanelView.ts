@@ -169,6 +169,7 @@ export function createRolePanelView(deps: RolePanelViewDependencies): RolePanelV
     meta.append(roleSiteControl(role), roleContextProgress(role, ui), health ? roleHealthBadge(health) : roleConnectionStatus(role, ui))
     const usage = roleSiteUsage(role)
     if (usage) meta.append(usage)
+    if (roleRunsAllowed(role, deps.getStore())) meta.append(roleRunsAllowedMark())
     main.append(row, description, meta)
 
     // One ⋯ button per card; its menu holds the prompt, the web page's actions and, last, removing.
@@ -223,6 +224,7 @@ export function createRolePanelView(deps: RolePanelViewDependencies): RolePanelV
     if (web) menu.append(roleRefreshButton(role), roleJumpButton(role), roleBackupButton(role))
     const remoteUrl = web ? undefined : roleRemoteUrl(role, deps.getStore())
     if (remoteUrl && deps.openUrl) menu.append(roleRemoteButton(role, remoteUrl))
+    if (!web && roleRunsAllowed(role, deps.getStore())) menu.append(roleRevokeRunsButton(role))
     menu.append(roleDeleteButton(role))
     menu.addEventListener('keydown', event => {
       const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
@@ -421,6 +423,25 @@ export function createRolePanelView(deps: RolePanelViewDependencies): RolePanelV
     return button
   }
 
+  // 这个群里都允许 was given: its next task is asked about again.
+  function roleRevokeRunsButton(role: GroupRole): HTMLButtonElement {
+    const button = roleMenuItem('role-revoke-runs', 'stop', '收回执行许可', role.name, () => {
+      renderRolePanel()
+      deps.runCommand('GROUP_LOCAL_AGENT_REVOKE_RUNS', { chatId: role.chatId, roleId: role.id })
+        .catch(error => deps.showError(error instanceof Error ? error.message : String(error)))
+    })
+    button.dataset.roleRevokeRuns = role.id
+    return button
+  }
+
+  function roleRunsAllowedMark(): HTMLElement {
+    const mark = document.createElement('span')
+    mark.className = 'role-meta-item role-runs-allowed'
+    mark.textContent = ui('这个群里都允许执行')
+    mark.title = ui('它在这个群里的任务不再逐个问你，它自己的操作仍会问。可在成员菜单里收回。')
+    return mark
+  }
+
   // Web members only: shows the member's AI page.
   function roleJumpButton(role: GroupRole): HTMLButtonElement {
     return roleMenuItem('role-jump', 'external', '查看网页', role.name, () => {
@@ -577,6 +598,14 @@ export function roleRemoteUrl(role: GroupRole, store: OpenTeamStore): string | u
   } catch {
     return undefined
   }
+}
+
+// 这个群里都允许 holds: given for the agent and folder the member's model has now.
+export function roleRunsAllowed(role: GroupRole, store: OpenTeamStore): boolean {
+  const grant = role.runsAllowed
+  const model = role.externalModelId ? store.settings.externalModelsById[role.externalModelId] : undefined
+  if (!grant || role.modelSource !== 'external' || model?.format !== 'local-agent') return false
+  return grant.agentId === model.localAgentId && grant.workspace === model.workspace
 }
 
 function roleModelKey(role: Pick<GroupRole, 'modelSource' | 'externalModelId' | 'chatSite'>, store: OpenTeamStore): string {

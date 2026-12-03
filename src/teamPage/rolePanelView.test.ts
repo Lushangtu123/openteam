@@ -7,7 +7,7 @@ import { createDefaultStore } from '../group/store'
 import { clearSiteLimit, recordSiteLimit, recordSiteSent, SITE_LIMIT_COOLDOWN_MS } from '../group/siteUsage'
 import type { GroupChat, GroupRole, LocalAgentConversation, OpenTeamStore } from '../group/types'
 import { createTeamPageState } from './appState'
-import { createRolePanelView, roleHealthAdvice, roleRemoteUrl } from './rolePanelView'
+import { createRolePanelView, roleHealthAdvice, roleRemoteUrl, roleRunsAllowed } from './rolePanelView'
 import type { RolePageHealth } from './roleHealth'
 
 describe('team page role panel view boundary', () => {
@@ -641,5 +641,56 @@ describe('a local agent member\'s conversation on the web', () => {
     expect(roleListEl.querySelector('.role-jump')).toBeNull()
     item.click()
     expect(openUrl).toHaveBeenCalledWith(url)
+  })
+})
+
+describe('a local agent member allowed to run every task in its group', () => {
+  function store(grant?: { agentId: string; workspace: string }, workspace = '/Users/me/app') {
+    const value = makeStoreWithRole()
+    value.settings.externalModelsById.cc = { id: 'cc', name: 'Claude Code', format: 'local-agent', baseUrl: '', apiKey: '', modelName: 'claude-code', localAgentId: 'claude-code', workspace, createdAt: 0, updatedAt: 0 }
+    Object.assign(value.rolesById['role-1'], { status: 'ready', modelSource: 'external', externalModelId: 'cc', chatSite: undefined })
+    if (grant) value.rolesById['role-1'].runsAllowed = { ...grant, allowedAt: 1 }
+    return value
+  }
+  const given = { agentId: 'claude-code', workspace: '/Users/me/app' }
+
+  it('holds only for the member\'s agent and folder now', () => {
+    const role = (value: OpenTeamStore) => value.rolesById['role-1']
+    const allowed = store(given)
+    expect(roleRunsAllowed(role(allowed), allowed)).toBe(true)
+    expect(roleRunsAllowed(role(store()), store())).toBe(false)
+    const moved = store(given, '/Users/me/other')
+    expect(roleRunsAllowed(role(moved), moved)).toBe(false)
+    const other = store({ ...given, agentId: 'codex' })
+    expect(roleRunsAllowed(role(other), other)).toBe(false)
+  })
+
+  it('shows on the card, and 收回执行许可 in the menu takes it back', () => {
+    const value = store(given)
+    const state = createTeamPageState()
+    state.roleActionMenuRoleId = 'role-1'
+    const rolePanelEl = document.createElement('aside')
+    const roleSummaryEl = document.createElement('p')
+    const roleListEl = document.createElement('div')
+    rolePanelEl.append(roleSummaryEl, roleListEl)
+    const runCommand = vi.fn(async () => undefined)
+    const view = createRolePanelView({
+      state, getStore: () => value, rolePanelEl, roleSummaryEl, roleListEl, iframeHost: { recoverRole: vi.fn() },
+      getCurrentChat: () => value.chatsById['chat-1'], getCurrentRoles: () => [value.rolesById['role-1']], emptyCard: () => document.createElement('div'),
+      insertMention: vi.fn(), refreshCurrentChat: vi.fn(async () => undefined), focusRoleFrame: vi.fn(), runCommand, showError: vi.fn(),
+    })
+    view.renderRolePanel()
+    expect(roleListEl.querySelector('.role-runs-allowed')?.textContent).toBe('这个群里都允许执行')
+    const item = roleListEl.querySelector<HTMLButtonElement>('[data-role-revoke-runs="role-1"]')!
+    expect(item.textContent).toBe('收回执行许可')
+    item.click()
+    expect(runCommand).toHaveBeenCalledWith('GROUP_LOCAL_AGENT_REVOKE_RUNS', { chatId: 'chat-1', roleId: 'role-1' })
+
+    // Without the grant: neither.
+    delete value.rolesById['role-1'].runsAllowed
+    state.roleActionMenuRoleId = 'role-1'
+    view.renderRolePanel()
+    expect(roleListEl.querySelector('.role-runs-allowed')).toBeNull()
+    expect(roleListEl.querySelector('[data-role-revoke-runs]')).toBeNull()
   })
 })

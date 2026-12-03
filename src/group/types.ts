@@ -626,6 +626,14 @@ export interface LocalAgentConversation {
   remoteUrl?: string
 }
 
+// 这个群里都允许 (src/background/chatRunGrants.ts): the member's tasks in its group start without
+// asking, while it works with this agent in this folder.
+export interface LocalAgentRunGrant {
+  agentId: string
+  workspace: string
+  allowedAt: number
+}
+
 export interface GroupRole {
   // A local agent member waiting for the user's answer.
   pendingApproval?: PendingApproval
@@ -639,6 +647,7 @@ export interface GroupRole {
   // A local agent member's conversation in its agent's own app (Antigravity, Claude Code), which
   // its next task goes on in: for that agent and folder only.
   localAgentConversation?: LocalAgentConversation
+  runsAllowed?: LocalAgentRunGrant
   id: string
   chatId: string
   createdBy?: 'orchestration-auto' | 'orchestration-template' | 'team-formation'

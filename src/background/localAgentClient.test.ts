@@ -7,7 +7,7 @@ import { STALL_NOTICE_MS, STALL_REPEAT_MS } from '../shared/localAgentLimits'
 const model: ExternalModelConfig = { id: 'm1', name: 'Claude Code', format: 'local-agent', baseUrl: '', apiKey: '', modelName: 'claude-code', localAgentId: 'claude-code', workspace: '/Users/me/app', createdAt: 0, updatedAt: 0 }
 const context = { chatId: 'chat-1', roleId: 'role-1', messageId: 'msg-1', roleName: '程序员' }
 
-function setup(answers: Array<string | undefined>, events: LocalAgentEvent[] = [], project?: 'allowed' | 'can-allow', tools: Partial<Record<'read' | 'edit', 'allowed' | 'can-allow'>> = {}) {
+function setup(answers: Array<string | undefined>, events: LocalAgentEvent[] = [], project?: 'allowed' | 'can-allow', tools: Partial<Record<'read' | 'edit', 'allowed' | 'can-allow'>> = {}, group?: 'allowed' | 'can-allow') {
   const listeners = new Map<string, (event: LocalAgentEvent) => void>()
   const requests: Array<[string, Record<string, unknown> | undefined]> = []
   const control = {
@@ -33,8 +33,9 @@ function setup(answers: Array<string | undefined>, events: LocalAgentEvent[] = [
     checkTool: vi.fn(async (_context: unknown, kind: 'read' | 'edit') => tools[kind]),
     allowTool: vi.fn(async () => true),
   }
-  const client = createLocalAgentClient({ control, approvals, getLanguage: () => 'zh-CN', projectRuns })
-  return { client, control, requests, asked, listeners, projectRuns }
+  const chatRuns = { check: vi.fn(async () => group), allow: vi.fn(async () => true) }
+  const client = createLocalAgentClient({ control, approvals, getLanguage: () => 'zh-CN', projectRuns, chatRuns })
+  return { client, control, requests, asked, listeners, projectRuns, chatRuns }
 }
 
 async function collect(stream: AsyncIterable<string>): Promise<string> {
@@ -165,6 +166,36 @@ describe('local agent client', () => {
     const plain = setup(['deny'])
     await expect(collect(plain.client.stream({ model, prompt: 'x', context }))).rejects.toThrow('你拒绝了这次执行。')
     expect((plain.asked[0] as { options: unknown[] }).options).toHaveLength(2)
+  })
+
+  it('offers to allow every task of the member in its group, for its agent and folder, and then runs without asking', async () => {
+    const done: LocalAgentEvent[] = [{ kind: 'started' }, { kind: 'done', output: '好了。' }]
+    const offered = setup(['allow-chat'], done, undefined, {}, 'can-allow')
+    await collect(offered.client.stream({ model, prompt: '看看日志', context }))
+    expect(offered.chatRuns.check).toHaveBeenCalledWith(context, { agentId: 'claude-code', workspace: '/Users/me/app' })
+    expect(offered.asked[0]).toMatchObject({ kind: 'run', options: [{ id: 'allow' }, { id: 'allow-chat', label: '这个群里都允许', kind: 'allow_always' }, { id: 'deny' }] })
+    expect(offered.chatRuns.allow).toHaveBeenCalledWith(context, { agentId: 'claude-code', workspace: '/Users/me/app' })
+    expect(offered.requests[0][0]).toBe('agent.run')
+
+    // A project task offers both.
+    const both = setup(['allow'], done, 'can-allow', {}, 'can-allow')
+    await collect(both.client.stream({ model, prompt: '实现登录', context }))
+    expect((both.asked[0] as { options: Array<{ id: string }> }).options.map(option => option.id)).toEqual(['allow', 'allow-project', 'allow-chat', 'deny'])
+    expect(both.chatRuns.allow).not.toHaveBeenCalled()
+    expect(both.projectRuns.allow).not.toHaveBeenCalled()
+
+    // Allowed already: no question, and the reply says why it ran and where to take it back.
+    const allowed = setup([], done, undefined, {}, 'allowed')
+    const text = await collect(allowed.client.stream({ model, prompt: '再看看', context }))
+    expect(allowed.asked).toEqual([])
+    expect(allowed.requests[0][0]).toBe('agent.run')
+    expect(text).toContain('> ✅ 这个群里已允许「程序员」执行任务（可在成员菜单里收回）')
+
+    // The agent's own actions are still asked about.
+    const permission: LocalAgentEvent = { kind: 'permission', permissionId: 'p1', title: '运行 rm -rf build', toolKind: 'execute', options: [{ optionId: 'ok', name: '允许', kind: 'allow_once' }, { optionId: 'no', name: '拒绝', kind: 'reject_once' }] }
+    const acting = setup(['no'], [{ kind: 'started' }, permission, { kind: 'done', output: '没删。' }], undefined, {}, 'allowed')
+    await collect(acting.client.stream({ model, prompt: '清理', context }))
+    expect(acting.asked).toEqual([expect.objectContaining({ kind: 'permission', title: '「程序员」想要：运行 rm -rf build' })])
   })
 
   it('streams the run: text, tools, files, and asks the user for each permission', async () => {
