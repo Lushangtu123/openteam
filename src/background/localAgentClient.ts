@@ -45,6 +45,61 @@ export interface LocalAgentClientDependencies {
 type RunContext = NonNullable<ExternalModelCompletionInput['context']>
 
 const PROMPT_PREVIEW_CHARS = 6000
+// Of what was said in the member's session elsewhere (claude.ai), the reply shows the latest this many
+// characters.
+const ELSEWHERE_SUMMARY_CHARS = 1500
+
+function hostOf(url: string | undefined): string | undefined {
+  if (!url) return undefined
+  try {
+    return new URL(url).host || undefined
+  } catch {
+    return undefined
+  }
+}
+
+function quoted(text: string): string {
+  return text.trim().split('\n').map(line => `> ${line}`.trimEnd()).join('\n')
+}
+
+// The lines a reply gets when the member's session was used elsewhere: before the work, what was said
+// there since its last task (the latest of it), so the group knows; or, where it came, a message
+// typed there during this task.
+export function elsewhereNote(event: Extract<LocalAgentEvent, { kind: 'elsewhere' }>, who: string, en: boolean, where: string | undefined): string {
+  const place = where ?? (en ? 'elsewhere' : '别处')
+  const at = where ? (en ? `at ${where}` : `在 ${where} 上`) : place
+  if (event.during) {
+    const text = event.entries.map(entry => entry.text).join('\n').trim()
+    return `\n\n${quoted(en ? `💬 You wrote ${at}: ${text}` : `💬 你${at}发来：${text}`)}\n\n`
+  }
+  const messages = event.entries.filter(entry => entry.role === 'user').length
+  const counts = [
+    messages ? (en ? `${messages} message${messages === 1 ? '' : 's'}` : `${messages} 条消息`) : '',
+    event.tools ? (en ? `${event.tools} tool${event.tools === 1 ? '' : 's'} used` : `用了 ${event.tools} 个工具`) : '',
+  ].filter(Boolean).join(en ? ', ' : '，')
+  const head = en
+    ? `💬 Since its last task, you worked with ${who} ${at}${counts ? ` (${counts})` : ''}:`
+    : `💬 上次任务之后，你${at}和「${who}」聊过${counts ? `（${counts}）` : ''}：`
+  // The latest entries that fit; the one cut keeps its end.
+  const shown: string[] = []
+  let room = ELSEWHERE_SUMMARY_CHARS
+  let cut = false
+  for (const entry of [...event.entries].reverse()) {
+    const text = entry.text.trim()
+    if (!text) continue
+    if (room <= 0) {
+      cut = true
+      break
+    }
+    const kept = text.length > room ? `…${text.slice(-room)}` : text
+    if (kept !== text) cut = true
+    room -= kept.length
+    const name = entry.role === 'user' ? (en ? 'You' : '你') : who
+    shown.unshift(`**${name}**${en ? ': ' : '：'}${kept}`)
+  }
+  const body = [...(cut ? [en ? '… (earlier part left out)' : '…（更早的内容省略）'] : []), ...shown]
+  return `${[quoted(head), ...body.map(quoted)].join('\n>\n')}\n\n`
+}
 // The card's own option, next to the agent's: let this kind through for the rest of the project.
 const PROJECT_TOOLS_OPTION = 'openteam-allow-project-tools'
 
@@ -160,6 +215,8 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
       wake?.()
     }
 
+    // The session's link, for naming where a message typed elsewhere came from.
+    let startedRemoteUrl: string | undefined
     const unsubscribe = deps.control.onAgentEvents(runId, event => {
       touch()
       if (event.kind === 'tool') {
@@ -170,6 +227,10 @@ export function createLocalAgentClient(deps: LocalAgentClientDependencies) {
       switch (event.kind) {
         case 'started':
           keepConversation(event.conversationId, event.remoteUrl)
+          startedRemoteUrl = event.remoteUrl
+          return
+        case 'elsewhere':
+          push(elsewhereNote(event, who, en, event.where ?? hostOf(startedRemoteUrl)))
           return
         case 'text':
           wroteText = true

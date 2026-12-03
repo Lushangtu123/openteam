@@ -5,7 +5,9 @@
 // cancelled; "READ" makes it read hello.txt back; "AWAY" withdraws its permission request
 // (as when the user answers it at claude.ai) and goes on as allowed; "COUNT" says how many prompts
 // this process has answered; "LATER" answers, then says more a little after the prompt ended (as
-// when the user goes on with it at claude.ai). MOCK_ACP_RC: it offers /remote-control, as Claude Code's adapter does,
+// when the user goes on with it at claude.ai); "WEB" answers, then a little later a message is typed
+// at claude.ai and answered with a tool (Remote Control); "WEBNOW" gets such a message in the middle
+// of its own prompt. MOCK_ACP_RC: it offers /remote-control, as Claude Code's adapter does,
 // and switches to auto mode when that turns on; it can resume any session but "gone".
 import { join } from 'node:path'
 
@@ -50,6 +52,25 @@ async function prompt(id, params) {
     return
   }
   prompts += 1
+  if (text.includes('WEBNOW')) {
+    say(sessionId, '开始。')
+    update(sessionId, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '顺便' } })
+    update(sessionId, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '看看日志' } })
+    say(sessionId, '日志没问题。')
+    send({ id, result: { stopReason: 'end_turn' } })
+    return
+  }
+  if (text.includes('WEB')) {
+    say(sessionId, '好了。')
+    send({ id, result: { stopReason: 'end_turn' } })
+    setTimeout(() => {
+      update(sessionId, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '说一个数字' } })
+      update(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'w1', title: '查看文件', kind: 'read', status: 'pending' })
+      update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'w1', status: 'completed' })
+      say(sessionId, '7')
+    }, 50)
+    return
+  }
   if (text.includes('LATER')) {
     say(sessionId, '先这样。')
     send({ id, result: { stopReason: 'end_turn' } })

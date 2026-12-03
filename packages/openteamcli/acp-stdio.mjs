@@ -14,6 +14,8 @@ const STDERR_TAIL_CHARS = 2000
 const CANCEL_GRACE_MS = 2000
 // How long a new session has to list its slash commands (Remote Control among them).
 const COMMANDS_WAIT_MS = 3000
+// Of what was said in a session between OpenTeam's prompts, the latest this many characters are kept.
+const ELSEWHERE_KEEP_CHARS = 6000
 const MAX_READ_BYTES = 2 * 1024 * 1024
 
 export class AcpError extends Error {
@@ -162,6 +164,11 @@ export async function openAcpSession(agent, options) {
   // questions (work someone asked at claude.ai also shows here). The daemon closes a session left
   // idle too long.
   let lastActivityAt = Date.now()
+  // What happened in the session while no prompt of OpenTeam's ran (Remote Control: someone typed at
+  // claude.ai): the user's messages and the agent's answers, and how many tools it used, for the
+  // member's next reply to tell the group (takeElsewhere).
+  let elsewhere = []
+  let elsewhereTools = 0
   let commands = []
   const commandListeners = new Set()
   let queue = Promise.resolve()
@@ -254,6 +261,22 @@ export async function openAcpSession(agent, options) {
     else entry.resolve(message.result)
   }
 
+  function noteElsewhere(role, text) {
+    const last = elsewhere.at(-1)
+    if (last?.role === role) last.text += text
+    else elsewhere.push({ role, text })
+    // Only the latest is kept: the reply shows the end of what was said.
+    let total = elsewhere.reduce((sum, entry) => sum + entry.text.length, 0)
+    while (total > ELSEWHERE_KEEP_CHARS && elsewhere.length > 1) total -= elsewhere.shift().text.length
+    if (total > ELSEWHERE_KEEP_CHARS) elsewhere[0].text = elsewhere[0].text.slice(-ELSEWHERE_KEEP_CHARS)
+  }
+
+  function flushRemoteInRun() {
+    if (!run?.remote) return
+    run.onEvent({ kind: 'elsewhere', during: true, entries: [{ role: 'user', text: run.remote }], tools: 0 })
+    run.remote = undefined
+  }
+
   function handleNotification(message) {
     if (message.method === '$/cancel_request') {
       asking.get(message.params?.requestId)?.abort()
@@ -264,7 +287,19 @@ export async function openAcpSession(agent, options) {
     if (!update || typeof update !== 'object') return
     // The adapter's own list of commands is not work.
     if (update.sessionUpdate !== 'available_commands_update') lastActivityAt = Date.now()
+    // A message typed elsewhere during OpenTeam's prompt is folded into its turn: the reply says so
+    // where it came, once the message has all arrived.
+    if (run && update.sessionUpdate !== 'user_message_chunk') flushRemoteInRun()
     switch (update.sessionUpdate) {
+      case 'user_message_chunk': {
+        // Claude Code's adapter reports only messages typed in another client of the session (its
+        // own prompts, OpenTeam's, are not echoed).
+        const text = textOf(update.content)
+        if (!text) return
+        if (run) run.remote = (run.remote ?? '') + text
+        else if (captured === undefined) noteElsewhere('user', text)
+        return
+      }
       case 'available_commands_update':
         commands = Array.isArray(update.availableCommands) ? update.availableCommands.map(command => command?.name).filter(name => typeof name === 'string') : []
         for (const listener of commandListeners) listener()
@@ -279,12 +314,15 @@ export async function openAcpSession(agent, options) {
         else if (run) {
           run.output += text
           run.onEvent({ kind: 'text', text })
-        }
+        } else noteElsewhere('agent', text)
         return
       }
       case 'tool_call':
       case 'tool_call_update': {
-        if (!run) return
+        if (!run) {
+          if (update.sessionUpdate === 'tool_call' && captured === undefined) elsewhereTools += 1
+          return
+        }
         const id = String(update.toolCallId ?? '')
         const known = run.tools.get(id) ?? {}
         const tool = {
@@ -447,6 +485,7 @@ export async function openAcpSession(agent, options) {
       settled = true
       clearTimeout(timeout)
       input.signal?.removeEventListener('abort', stop)
+      flushRemoteInRun()
       run = undefined
       lastActivityAt = Date.now()
     }
@@ -494,6 +533,9 @@ export async function openAcpSession(agent, options) {
     // The run does not start in a mode the user did not choose (one that acts without asking).
     // Turning on Remote Control can change the mode without saying so.
     if (options.mode && (options.remoteControlName || currentMode !== options.mode)) await setMode(options.mode)
+    // What the adapter said while the session opened (a notice) is not someone's work elsewhere.
+    elsewhere = []
+    elsewhereTools = 0
   } catch (error) {
     await close()
     if (options.signal?.aborted) throw new AcpError('本地智能体运行已取消。')
@@ -511,6 +553,15 @@ export async function openAcpSession(agent, options) {
     },
     get busy() {
       return Boolean(run) || waitingPrompts > 0
+    },
+    // What happened in the session since OpenTeam's last prompt (see `elsewhere`), once: undefined
+    // when nothing did.
+    takeElsewhere() {
+      if (elsewhere.length === 0 && elsewhereTools === 0) return undefined
+      const taken = { entries: elsewhere, tools: elsewhereTools }
+      elsewhere = []
+      elsewhereTools = 0
+      return taken
     },
     get lastActivityAt() {
       return run || waitingPrompts > 0 ? Date.now() : lastActivityAt

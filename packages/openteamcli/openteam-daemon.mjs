@@ -575,6 +575,13 @@ export async function createControlDaemon(options = {}) {
       ...(session.sessionId === input.conversationId ? { continued: true } : {}),
       ...(session.remoteUrl ? { remoteUrl: session.remoteUrl } : {}),
     })
+    // The session was used elsewhere since the member's last task (at claude.ai): the reply tells
+    // the group what was said there.
+    const away = session.takeElsewhere?.()
+    if (away) {
+      log('agent:session-elsewhere', { agentId: agent.id, conversationId: session.sessionId, userMessages: away.entries.filter(item => item.role === 'user').length, tools: away.tools })
+      onEvent({ kind: 'elsewhere', ...away, ...(session.remoteUrl ? { where: remoteHost(session.remoteUrl) } : {}) })
+    }
     try {
       const result = await session.prompt({ ...input, mode: agent.mode })
       return { ...result, conversationId: session.sessionId, ...(session.remoteUrl ? { remoteUrl: session.remoteUrl } : {}) }
@@ -700,6 +707,15 @@ const MAX_KEPT_SESSIONS = 6
 // A kept session left idle this long closes (checked every 10 minutes at most).
 const KEPT_SESSION_IDLE_MS = 24 * 60 * 60 * 1000
 const IDLE_SWEEP_MAX_MS = 10 * 60 * 1000
+
+// Where the session is continued (claude.ai), for the reply to name.
+function remoteHost(url) {
+  try {
+    return new URL(url).host || undefined
+  } catch {
+    return undefined
+  }
+}
 
 function keptSessionKey(agentId, fingerprint, cwd, conversationId) {
   return JSON.stringify([agentId, fingerprint, cwd, conversationId])

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ExternalModelConfig, LocalAgentConversation } from '../group/types'
 import type { ControlHttpResult, LocalAgentEvent } from '../shared/localControlProtocol'
-import { createLocalAgentClient } from './localAgentClient'
+import { createLocalAgentClient, elsewhereNote } from './localAgentClient'
 import { STALL_NOTICE_MS, STALL_REPEAT_MS } from '../shared/localAgentLimits'
 
 const model: ExternalModelConfig = { id: 'm1', name: 'Claude Code', format: 'local-agent', baseUrl: '', apiKey: '', modelName: 'claude-code', localAgentId: 'claude-code', workspace: '/Users/me/app', createdAt: 0, updatedAt: 0 }
@@ -196,6 +196,33 @@ describe('local agent client', () => {
     const acting = setup(['no'], [{ kind: 'started' }, permission, { kind: 'done', output: '没删。' }], undefined, {}, 'allowed')
     await collect(acting.client.stream({ model, prompt: '清理', context }))
     expect(acting.asked).toEqual([expect.objectContaining({ kind: 'permission', title: '「程序员」想要：运行 rm -rf build' })])
+  })
+
+  it('tells the group what was said in the member\'s session elsewhere (claude.ai) since its last task', async () => {
+    const events: LocalAgentEvent[] = [
+      { kind: 'started', conversationId: 's1', continued: true, remoteUrl: 'https://claude.ai/code/session_1' },
+      { kind: 'elsewhere', entries: [{ role: 'user', text: '说一个数字' }, { role: 'agent', text: '7' }], tools: 1, where: 'claude.ai' },
+      { kind: 'text', text: '做好了。' },
+      { kind: 'elsewhere', during: true, entries: [{ role: 'user', text: '顺便看看日志' }], tools: 0 },
+      { kind: 'text', text: '日志没问题。' },
+      { kind: 'done', output: '做好了。日志没问题。' },
+    ]
+    const { client } = setup(['allow'], events)
+    const text = await collect(client.stream({ model, prompt: '继续', context }))
+    expect(text).toContain('> 💬 上次任务之后，你在 claude.ai 上和「程序员」聊过（1 条消息，用了 1 个工具）：\n>\n> **你**：说一个数字\n>\n> **程序员**：7\n\n做好了。')
+    // A message typed there during the task, where it came; named by the session's link.
+    expect(text).toContain('做好了。\n\n> 💬 你在 claude.ai 上发来：顺便看看日志\n\n日志没问题。')
+  })
+
+  it('keeps the latest of a long exchange elsewhere, and words it in English too', () => {
+    const long = { kind: 'elsewhere' as const, entries: [{ role: 'user' as const, text: '早先的问题' }, { role: 'agent' as const, text: 'a'.repeat(1600) }, { role: 'user' as const, text: '再来\n两行' }], tools: 0 }
+    const note = elsewhereNote(long, '程序员', false, 'claude.ai')
+    expect(note).toContain('（2 条消息）')
+    expect(note).toContain('> …（更早的内容省略）')
+    expect(note).not.toContain('早先的问题')
+    expect(note).toContain('> **你**：再来\n> 两行')
+    expect(note.length).toBeLessThan(1700)
+    expect(elsewhereNote({ kind: 'elsewhere', entries: [{ role: 'agent', text: 'Done.' }], tools: 2 }, 'Dev', true, undefined)).toBe('> 💬 Since its last task, you worked with Dev elsewhere (2 tools used):\n>\n> **Dev**: Done.\n\n')
   })
 
   it('streams the run: text, tools, files, and asks the user for each permission', async () => {

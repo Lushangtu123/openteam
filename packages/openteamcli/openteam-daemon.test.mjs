@@ -262,6 +262,17 @@ describe('openteam local daemon', () => {
     expect(second[0]).toEqual({ kind: 'started', conversationId, continued: true, remoteUrl })
     expect(second.at(-1).output).toContain('第 2 个任务')
 
+    // Used at claude.ai between tasks: the next task's events say what was said there, after started.
+    await task('web', { prompt: 'WEB', conversationId })
+    await new Promise(resolve => setTimeout(resolve, 300))
+    const afterWeb = await task('after-web', { prompt: 'COUNT', conversationId })
+    expect(afterWeb.slice(0, 2)).toEqual([
+      { kind: 'started', conversationId, continued: true, remoteUrl },
+      { kind: 'elsewhere', entries: [{ role: 'user', text: '说一个数字' }, { role: 'agent', text: '7' }], tools: 1, where: 'claude.ai' },
+    ])
+    // Told once.
+    expect((await task('after-that', { prompt: 'COUNT', conversationId })).some(event => event.kind === 'elsewhere')).toBe(false)
+
     // Answered at claude.ai: OpenTeam's question is withdrawn.
     const away = await task('three', { prompt: 'AWAY', conversationId })
     const asked = away.find(event => event.kind === 'permission')

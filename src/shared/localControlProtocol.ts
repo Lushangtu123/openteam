@@ -86,6 +86,10 @@ export type LocalAgentEvent =
   | { kind: 'permission'; permissionId: string; title: string; toolKind?: string; options: Array<{ optionId: string; name: string; kind: string }> }
   // The user answered the permission request elsewhere (at claude.ai): the question is void.
   | { kind: 'permission-withdrawn'; permissionId: string }
+  // The member's session was used elsewhere (Remote Control: typed at claude.ai): since its last task,
+  // told when this one starts, or a message typed during this task (`during`), which the agent folds
+  // into its turn. `where`: the host it was used on.
+  | { kind: 'elsewhere'; entries: Array<{ role: 'user' | 'agent'; text: string }>; tools: number; during?: boolean; where?: string }
   | { kind: 'done'; output: string; stopReason?: string; conversationId?: string; remoteUrl?: string }
   | { kind: 'error' | 'cancelled'; message: string }
 

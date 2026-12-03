@@ -232,6 +232,29 @@ describe('a session kept open between tasks', () => {
     expect(session.busy).toBe(false)
   })
 
+  it('keeps what was said in the session between OpenTeam\'s prompts (claude.ai), for the next reply, once', async () => {
+    const session = await open(claudeLike, { cwd: workspace(), remoteControlName: 'x' })
+    // Opening (the Remote Control command) is not use elsewhere.
+    expect(session.takeElsewhere()).toBeUndefined()
+    await session.prompt({ prompt: 'WEB' })
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect(session.takeElsewhere()).toEqual({ entries: [{ role: 'user', text: '说一个数字' }, { role: 'agent', text: '7' }], tools: 1 })
+    expect(session.takeElsewhere()).toBeUndefined()
+  })
+
+  it('marks a message typed elsewhere during OpenTeam\'s prompt where it came', async () => {
+    const session = await open(claudeLike, { cwd: workspace(), remoteControlName: 'x' })
+    const events = []
+    const result = await session.prompt({ prompt: 'WEBNOW', onEvent: event => events.push(event) })
+    expect(events.filter(event => event.kind === 'text' || event.kind === 'elsewhere')).toEqual([
+      { kind: 'text', text: '开始。' },
+      { kind: 'elsewhere', during: true, entries: [{ role: 'user', text: '顺便看看日志' }], tools: 0 },
+      { kind: 'text', text: '日志没问题。' },
+    ])
+    expect(result.output).toBe('开始。日志没问题。')
+    expect(session.takeElsewhere()).toBeUndefined()
+  })
+
   it('lets a task wait for the one before it', async () => {
     const session = await open(claudeLike, { cwd: workspace(), remoteControlName: 'x' })
     const events = []
