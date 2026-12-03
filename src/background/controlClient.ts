@@ -134,7 +134,8 @@ export function createControlClient(deps: ControlClientDependencies): ControlCli
   async function connectAttempt(url: string): Promise<void> {
     activeUrl = url
     diagnostic('info', 'connect:attempt', { url })
-    const daemonReachable = await probeDaemon(url)
+    const ping = await probeDaemon(url)
+    const daemonReachable = ping.reachable
     if (!daemonReachable) {
       diagnostic('warn', 'connect:ping-unavailable', { url })
       updateStatus({ state: 'disconnected', port: portFromControlUrl(url), url, lastError: 'OpenTeam CLI daemon is not reachable.' })
@@ -164,7 +165,7 @@ export function createControlClient(deps: ControlClientDependencies): ControlCli
       deps.log.info('control-client:connected', { url })
       reconnectAttempts = 0
       diagnostic('info', 'socket:open', { url, readyState: socket?.readyState })
-      updateStatus({ state: 'connected', port: portFromControlUrl(url), url })
+      updateStatus({ state: 'connected', port: portFromControlUrl(url), url, ...(ping.version ? { cliVersion: ping.version } : {}) })
       send({
         type: 'hello',
         extensionVersion: deps.getExtensionVersion(),
@@ -214,7 +215,7 @@ export function createControlClient(deps: ControlClientDependencies): ControlCli
     }
   }
 
-  async function probeDaemon(url: string): Promise<boolean> {
+  async function probeDaemon(url: string): Promise<{ reachable: boolean; version?: string }> {
     const pingUrl = controlDaemonPingUrl(url)
     diagnostic('info', 'connect:ping-start', { pingUrl })
     const controller = new AbortController()
@@ -230,13 +231,14 @@ export function createControlClient(deps: ControlClientDependencies): ControlCli
         ok: response.ok,
         status: response.status,
       })
-      return response.ok
+      if (!response.ok) return { reachable: false }
+      return { reachable: true, version: await pingVersion(response) }
     } catch (error) {
       diagnostic('warn', 'connect:ping-failed', {
         pingUrl,
         error: error instanceof Error ? error.message : String(error),
       })
-      return false
+      return { reachable: false }
     } finally {
       globalThis.clearTimeout(timeout)
     }
@@ -449,5 +451,16 @@ function sameStatus(left: OpenTeamControlConnectionStatus, right: OpenTeamContro
   return left.state === right.state &&
     left.port === right.port &&
     left.url === right.url &&
-    left.lastError === right.lastError
+    left.lastError === right.lastError &&
+    left.cliVersion === right.cliVersion
+}
+
+// The CLI version a daemon's /ping names; daemons before CLI 0.11.0 answer without a body worth reading.
+async function pingVersion(response: Response): Promise<string | undefined> {
+  try {
+    const body = await response.json() as { version?: unknown }
+    return typeof body?.version === 'string' ? body.version : undefined
+  } catch {
+    return undefined
+  }
 }

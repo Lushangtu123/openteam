@@ -200,6 +200,28 @@ describe('background control client', () => {
       port: OPENTEAM_CONTROL_DEFAULT_PORT,
     })
     expect(statusUpdates.map(status => (status as { state?: string }).state)).toEqual(['connecting', 'connected'])
+    // A daemon from before CLI 0.11.0 answers /ping without a version.
+    expect(client.status().cliVersion).toBeUndefined()
+  })
+
+  it('keeps the CLI version the daemon\'s ping reports', async () => {
+    const sockets: FakeWebSocket[] = []
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, version: '0.11.0' }), { status: 200 })))
+    vi.stubGlobal('WebSocket', fakeWebSocketClass(sockets))
+    const store = createDefaultStore()
+    store.settings.agentControlEnabled = true
+    const client = createControlClient({
+      loadStore: async () => store,
+      executeCommand: vi.fn(),
+      getExtensionVersion: () => '1.0.0',
+      getProfileId: () => 'profile-test',
+      log: testLog(),
+      setTimer: vi.fn(),
+      clearTimer: vi.fn(),
+    })
+    await client.sync()
+    sockets[0].open()
+    expect(client.status()).toMatchObject({ state: 'connected', cliVersion: '0.11.0' })
   })
 
   it('reports a disconnected status when the daemon is unavailable', async () => {

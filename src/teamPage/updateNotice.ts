@@ -14,6 +14,9 @@ export interface UpdateNoticeDependencies {
   }
   now(): number
   fetchImpl?: typeof fetch
+  // The connected OpenTeam CLI is older than this extension needs (本机智能体控制 says how to update):
+  // the same dot, so the user looks in the settings.
+  cliUpdateNeeded?(): boolean
 }
 
 export interface UpdateNotice {
@@ -61,19 +64,25 @@ export function createUpdateNotice(deps: UpdateNoticeDependencies): UpdateNotice
     if (actionsEl) actionsEl.hidden = !update
     if (linkEl && update) linkEl.href = update.url
     toggleEl?.setAttribute('aria-checked', String(state.enabled))
-    deps.settingsButtonEl.classList.toggle('has-update', Boolean(update))
+    const cliUpdate = deps.cliUpdateNeeded?.() === true
+    const marked = Boolean(update) || cliUpdate
+    deps.settingsButtonEl.classList.toggle('has-update', marked)
     // A dot of its own: the button's ::before and ::after are its tooltip.
     const dot = deps.settingsButtonEl.querySelector('.update-dot')
-    if (update && !dot) {
+    if (marked && !dot) {
       const element = deps.document.createElement('span')
       element.className = 'update-dot'
       element.setAttribute('aria-hidden', 'true')
       deps.settingsButtonEl.append(element)
-    } else if (!update) {
+    } else if (!marked) {
       dot?.remove()
     }
     const label = en ? 'Settings' : '设置'
-    deps.settingsButtonEl.setAttribute('aria-label', update ? (en ? `${label} (update available)` : `${label}（有新版本）`) : label)
+    deps.settingsButtonEl.setAttribute('aria-label', update
+      ? (en ? `${label} (update available)` : `${label}（有新版本）`)
+      : cliUpdate
+      ? (en ? `${label} (OpenTeam CLI needs updating)` : `${label}（OpenTeam CLI 需要更新）`)
+      : label)
   }
 
   ignoreEl?.addEventListener('click', () => {

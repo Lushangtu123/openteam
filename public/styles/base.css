@@ -467,6 +467,8 @@ h3 {
 .settings-hint[data-control-state] {
   position: relative;
   padding-left: 13px;
+  /* The CLI update command holds a long URL: it wraps instead of running under the switch. */
+  overflow-wrap: anywhere;
 }
 
 .settings-hint[data-control-state]::before {
@@ -484,7 +486,8 @@ h3 {
   background: #28c840;
 }
 
-.settings-hint[data-control-state="connecting"]::before {
+.settings-hint[data-control-state="connecting"]::before,
+.settings-hint[data-control-state="outdated"]::before {
   background: #febc2e;
 }
 

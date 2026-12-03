@@ -29,6 +29,14 @@ describe('openteam local daemon', () => {
     expect(DEFAULT_PORT).toBe(19305)
   })
 
+  it('names its CLI version on /ping and in its status, so the extension can tell an old one', async () => {
+    const daemon = await createControlDaemon({ port: 0, token: 'test-token', logToConsole: false })
+    daemons.push(daemon)
+    const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+    expect(await (await fetch(`http://127.0.0.1:${daemon.port}/ping`)).json()).toEqual({ ok: true, version })
+    expect(daemon.status().daemonVersion).toBe(version)
+  })
+
   it('forwards authenticated HTTP commands to the connected extension WebSocket', async () => {
     const daemon = await createControlDaemon({ port: 0, token: 'test-token', logToConsole: false })
     daemons.push(daemon)
@@ -889,7 +897,7 @@ describe('the daemon process', () => {
     mkdirSync(folder)
     // The scripts the package publishes, so one the daemon needs and the package leaves out fails here.
     const published = JSON.parse(readFileSync(fileURLToPath(new URL('./package.json', import.meta.url)), 'utf8')).files.filter(file => file.endsWith('.mjs'))
-    for (const file of published) {
+    for (const file of [...published, 'package.json']) {
       copyFileSync(fileURLToPath(new URL(`./${file}`, import.meta.url)), join(folder, file))
     }
     const run = port => spawn(process.execPath, [join(folder, 'openteam-daemon.mjs'), `--port=${port}`], { env: { ...process.env, HOME: home }, stdio: ['ignore', 'ignore', 'pipe'] })

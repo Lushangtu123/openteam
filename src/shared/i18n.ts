@@ -1189,6 +1189,8 @@ function translateUiPattern(source: string): string | undefined {
   if (agentControlPort) {
     return `Port ${agentControlPort[1]}; local connections only.${source.includes('开启后') ? ' When enabled, local tools can create chats and send tasks.' : ''}`
   }
+  const agentControlOutdated = source.match(/^已连接 OpenTeam CLI daemon（端口 (\d+)），但 CLI 需要更新：正在运行的是(?: (\S+)|旧版本)，这个版本的 OpenTeam 需要 (\S+) 或更新，否则部分功能不会生效。运行 (.+)，再运行 openteamcli daemon restart。$/)
+  if (agentControlOutdated) return `Connected to OpenTeam CLI daemon (port ${agentControlOutdated[1]}), but the CLI needs updating: it runs ${agentControlOutdated[2] ?? 'an older version'}, and this version of OpenTeam needs ${agentControlOutdated[3]} or later, or some features will not work. Run ${agentControlOutdated[4]}, then openteamcli daemon restart.`
   const agentControlConnected = source.match(/^已连接 OpenTeam CLI daemon（端口 (\d+)）。本机工具可以创建群聊并发送任务。$/)
   if (agentControlConnected) return `Connected to OpenTeam CLI daemon (port ${agentControlConnected[1]}). Local tools can create chats and send tasks.`
   const agentControlConnecting = source.match(/^正在连接 OpenTeam CLI daemon（端口 (\d+)）。$/)

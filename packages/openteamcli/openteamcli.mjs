@@ -278,6 +278,8 @@ async function doctor() {
       reachable: Boolean(status.ok),
       port: status.port,
       pid: status.pid,
+      // The running daemon's CLI version: older than the installed CLI after an update until it restarts.
+      version: status.daemonVersion,
     },
     launchAgent: describeLaunchAgent(launchAgent().status(), status.pid),
     extension: {

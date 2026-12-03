@@ -7,7 +7,7 @@ import { createUpdateNotice } from './updateNotice'
 const NOW = 1_800_000_000_000
 const RELEASE_URL = 'https://github.com/Lushangtu123/openteam/releases/tag/v1.5.0'
 
-function setup(saved: unknown, options: { language?: 'en' | 'zh-CN'; latest?: string } = {}) {
+function setup(saved: unknown, options: { language?: 'en' | 'zh-CN'; latest?: string; cliUpdateNeeded?: () => boolean } = {}) {
   document.body.innerHTML = `
     <button id="settings-button" aria-label="设置"></button>
     <div class="settings-row">
@@ -34,6 +34,7 @@ function setup(saved: unknown, options: { language?: 'en' | 'zh-CN'; latest?: st
     storage,
     now: () => NOW,
     fetchImpl,
+    cliUpdateNeeded: options.cliUpdateNeeded,
   })
   const $ = <T extends Element>(selector: string) => document.querySelector<T>(selector)!
   return { notice, storage, fetchImpl, $, stored: () => stored }
@@ -105,5 +106,18 @@ describe('update notice', () => {
     await notice.start()
     expect($('#update-status').textContent).toBe('Version 1.5.0 is out (this is 1.4.0)')
     expect($('#settings-button').getAttribute('aria-label')).toBe('Settings (update available)')
+  })
+
+  it('marks the settings button for a CLI that needs updating too, and clears it once updated', async () => {
+    let cliOld = true
+    const { notice, $ } = setup(undefined, { latest: '1.4.0', cliUpdateNeeded: () => cliOld })
+    await notice.start()
+    await vi.waitFor(() => expect($('#update-status').textContent).toBe('当前 v1.4.0，已是最新版本'))
+    expect($('#settings-button .update-dot')).not.toBeNull()
+    expect($('#settings-button').getAttribute('aria-label')).toBe('设置（OpenTeam CLI 需要更新）')
+    cliOld = false
+    notice.render()
+    expect(document.querySelector('#settings-button .update-dot')).toBeNull()
+    expect($('#settings-button').getAttribute('aria-label')).toBe('设置')
   })
 })

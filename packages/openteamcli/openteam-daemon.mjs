@@ -9,6 +9,17 @@ import { AcpError, keepsSession, openAcpSession, runStdioAcpAgent } from './acp-
 import { runAntigravityAgent } from './antigravity.mjs'
 import { createDaemonLogFile, endedWithoutRecord } from './daemon-log.mjs'
 
+// This package's version: the extension reads it from /ping to tell the user when the running CLI is
+// older than the one it was released with. Never a reason not to start: unreadable, it is left out.
+export const CLI_VERSION = (() => {
+  try {
+    const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
+    return typeof version === 'string' ? version : undefined
+  } catch {
+    return undefined
+  }
+})()
+
 export const DEFAULT_PORT = 19305
 export const DEFAULT_TOKEN_PATH = resolve(homedir(), '.openteam/control-token')
 export const DEFAULT_AGENT_CONFIG_PATH = resolve(homedir(), '.openteam/acp-agents.json')
@@ -64,7 +75,7 @@ export async function createControlDaemon(options = {}) {
       }
       const url = new URL(request.url ?? '/', `http://${host}`)
       if (request.method === 'GET' && url.pathname === '/ping') {
-        writeJson(response, 200, { ok: true })
+        writeJson(response, 200, { ok: true, version: CLI_VERSION })
         return
       }
       if (request.method === 'GET' && url.pathname === '/status') {
@@ -173,7 +184,7 @@ export async function createControlDaemon(options = {}) {
       ok: true,
       pid: process.pid,
       uptime: Date.now() - startedAt,
-      daemonVersion: '0.1.0',
+      daemonVersion: CLI_VERSION,
       extensionConnected: Boolean(extension?.open),
       extensionVersion: extension?.extensionVersion,
       protocolVersion: extension?.protocolVersion,

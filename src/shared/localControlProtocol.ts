@@ -9,6 +9,9 @@ export interface OpenTeamControlConnectionStatus {
   port: number
   url?: string
   lastError?: string
+  // The OpenTeam CLI version the connected daemon runs, as its /ping reports it; missing for a daemon
+  // older than that report.
+  cliVersion?: string
 }
 
 export const OPENTEAM_CONTROL_CAPABILITIES = [

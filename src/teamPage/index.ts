@@ -64,7 +64,7 @@ import { createVoiceInput, speechRecognitionFromWindow } from './voiceInput'
 import { replyChoiceAnswer } from '../group/replyChoices'
 import { createTeamUiController } from './teamUiController'
 import { emptyCard, getChatRecentSummary as getStoreChatRecentSummary, messageTitle, roleAvatarLabel, roleToneClass } from './viewHelpers'
-import { agentControlStatusState, agentControlStatusText } from './agentControlStatusView'
+import { agentControlCliOutdated, agentControlStatusState, agentControlStatusText } from './agentControlStatusView'
 import { createIndexedDbImageAttachmentRepository } from '../shared/imageAttachmentRepository'
 import { getSafeSupportedChatIframeSrcForRole } from '../group/conversationUrl'
 import { normalizeLanguage, translateUi } from '../shared/i18n'
@@ -986,7 +986,7 @@ function registerMemoryProposalSetting(): void {
 
 function renderAgentControlSettings(): void {
   renderSettingSwitch(agentControlToggleEl, store.settings.agentControlEnabled)
-  agentControlStatusEl.dataset.controlState = agentControlStatusState(store, appState.controlStatus)
+  agentControlStatusEl.dataset.controlState = agentControlCliOutdated(store, appState.controlStatus) ? 'outdated' : agentControlStatusState(store, appState.controlStatus)
   agentControlStatusEl.textContent = agentControlStatusText(store, appState.controlStatus)
 }
 
@@ -1032,6 +1032,8 @@ function handlePush(message: StorePushMessage, sender: chrome.runtime.MessageSen
     if (message.type === 'GROUP_CONTROL_STATUS_UPDATED') {
       appState.controlStatus = message.controlStatus
       renderAgentControlSettings()
+      // The settings dot also marks a CLI that needs updating.
+      updateNotice.render()
       languageSettingsController.render()
       return false
     }
@@ -1228,6 +1230,7 @@ const updateNotice = createUpdateNotice({
     set: (state: UpdateCheckState) => chrome.storage.local.set({ [UPDATE_CHECK_STORAGE_KEY]: state }),
   },
   now: () => Date.now(),
+  cliUpdateNeeded: () => agentControlCliOutdated(store, appState.controlStatus),
 })
 const siteCheckView = createSiteCheckView({ getStore: () => store, now: () => Date.now(), requestRender: () => render() })
 const projectView = createProjectView({
