@@ -1,6 +1,8 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { checksOutcome, checksumProblems, commitMessage, compareVersions, extensionId, hasServiceWorker, parseArgs, planRelease, repoSlug } from './release.mjs'
+import { checksOutcome, checksumProblems, commitMessage, compareVersions, extensionId, hasServiceWorker, parseArgs, planRelease, repoSlug, reservedEntries } from './release.mjs'
 
 describe('release arguments', () => {
   it('reads the version and the options', () => {
@@ -103,5 +105,18 @@ describe('waiting on CI and checking the published files', () => {
     // Only the page, or another extension's worker: the background did not start.
     expect(hasServiceWorker([page], id)).toBe(false)
     expect(hasServiceWorker([page, { type: 'service_worker', url: 'chrome-extension://other/background.js' }], id)).toBe(false)
+  })
+
+  it('finds the names Chrome refuses at the top of an extension, iCloud copies too', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'openteam-reserved-'))
+    try {
+      writeFileSync(join(folder, 'manifest.json'), '{}')
+      mkdirSync(join(folder, 'assets'))
+      expect(reservedEntries(folder)).toEqual([])
+      mkdirSync(join(folder, '_metadata 2'))
+      expect(reservedEntries(folder)).toEqual(['_metadata 2'])
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
   })
 })

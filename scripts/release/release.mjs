@@ -231,7 +231,7 @@ function verifyPublished(sh, slug, tag, version, cli) {
     const localUnpacked = join(work, 'local-extension')
     sh.run('unzip', ['-q', join(published, zipName), '-d', unpacked], { quiet: true })
     sh.run('unzip', ['-q', join(local, zipName), '-d', localUnpacked], { quiet: true })
-    if (existsSync(join(unpacked, '_metadata'))) problems.push('the ZIP holds _metadata/')
+    if (reservedEntries(unpacked).length) problems.push(`the ZIP holds ${reservedEntries(unpacked).join(', ')}`)
     const differing = sameTree(unpacked, localUnpacked)
     if (differing.length) problems.push(`the ZIP differs from the local build: ${differing.slice(0, 5).join(', ')}`)
     const manifest = readJson(join(unpacked, 'manifest.json'))
@@ -329,6 +329,12 @@ async function loadCheck(unpacked, version, what) {
   }
 }
 
+// Names Chrome reserves (_metadata, or an iCloud copy such as "_metadata 2"): an extension holding
+// one does not load.
+export function reservedEntries(folder) {
+  return readdirSync(folder).filter(name => name.startsWith('_'))
+}
+
 export function hasServiceWorker(targets, id) {
   return targets.some(target => target.type === 'service_worker' && target.url?.startsWith(`chrome-extension://${id}/`))
 }
@@ -340,7 +346,7 @@ export async function checkLocalBuild(zipPath, version, { load = true } = {}) {
   try {
     const unpacked = join(work, 'extension')
     execFileSync('unzip', ['-q', zipPath, '-d', unpacked])
-    if (existsSync(join(unpacked, '_metadata'))) throw new Error('the local ZIP holds _metadata/')
+    if (reservedEntries(unpacked).length) throw new Error(`the local ZIP holds ${reservedEntries(unpacked).join(', ')}`)
     const manifestVersion = readJson(join(unpacked, 'manifest.json')).version
     if (manifestVersion !== version) throw new Error(`the local ZIP's manifest says ${manifestVersion}, not ${version}`)
     if (load) await loadCheck(unpacked, version, 'the local build')
@@ -403,8 +409,10 @@ async function main() {
     try {
       step('Typecheck, tests, build and package')
       sh.show('npm', ['run', 'verify'])
+      // dist/_metadata is Chrome's, in a folder it has loaded: it stays (the ZIP leaves it out).
+      // Deleting it while Chrome writes it again left an iCloud conflict copy, "_metadata 2", that
+      // Chrome refuses to load.
       sh.show('npm', ['run', 'package', '--', '--tag', tag])
-      rmSync(join(root, 'dist/_metadata'), { recursive: true, force: true })
       step('Loading the local build')
       await checkLocalBuild(localZip, version, { load: options.loadCheck })
       step('Committing')
@@ -421,7 +429,6 @@ async function main() {
       step('Packaging (release/ was missing)')
       sh.show('npm', ['run', 'build'])
       sh.show('npm', ['run', 'package', '--', '--tag', tag])
-      rmSync(join(root, 'dist/_metadata'), { recursive: true, force: true })
     }
     // Going on from a commit made earlier: check again before it is published.
     if (plan.waitRelease) {

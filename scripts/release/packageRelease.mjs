@@ -93,9 +93,10 @@ function main() {
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out)
 
-  // Chrome writes _metadata/ into a folder it has loaded; it is not part of the extension.
+  // Chrome writes _metadata/ into a folder it has loaded; it is not part of the extension. Nothing
+  // else may start with "_" either (Chrome refuses such names), such as an iCloud copy "_metadata 2".
   const extensionZip = `openteam-extension-v${packageVersion}.zip`
-  execFileSync('zip', ['-q', '-r', '-X', join(out, extensionZip), '.', '-x', '_metadata/*', '-x', '*.DS_Store'], { cwd: join(root, 'dist'), stdio: 'inherit' })
+  execFileSync('zip', ['-q', '-r', '-X', join(out, extensionZip), '.', '-x', '_*', '-x', '*.DS_Store'], { cwd: join(root, 'dist'), stdio: 'inherit' })
   execFileSync('npm', ['pack', '--silent', '--pack-destination', out], { cwd: join(root, 'packages/openteamcli'), stdio: ['ignore', 'ignore', 'inherit'] })
   const cliPackage = readdirSync(out).find(name => name.endsWith('.tgz'))
   if (!cliPackage) throw new Error('npm pack wrote no tarball')
