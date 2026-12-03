@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { checksOutcome, checksumProblems, commitMessage, compareVersions, extensionId, parseArgs, planRelease, repoSlug } from './release.mjs'
+import { checksOutcome, checksumProblems, commitMessage, compareVersions, extensionId, hasServiceWorker, parseArgs, planRelease, repoSlug } from './release.mjs'
 
 describe('release arguments', () => {
   it('reads the version and the options', () => {
@@ -94,5 +94,14 @@ describe('waiting on CI and checking the published files', () => {
     const digests = { 'one.zip': 'aaa', 'two.tgz': 'xxx' }
     expect(checksumProblems(sums, name => digests[name])).toEqual(['two.tgz does not match its checksum', 'three.tgz is missing'])
     expect(checksumProblems('aaa  one.zip', name => digests[name])).toEqual([])
+  })
+
+  it('needs the extension\'s own background service worker running', () => {
+    const id = 'cnccbifloajlkjglmiojkpimjciamlpe'
+    const page = { type: 'page', url: `chrome-extension://${id}/team.html` }
+    expect(hasServiceWorker([page, { type: 'service_worker', url: `chrome-extension://${id}/background.js` }], id)).toBe(true)
+    // Only the page, or another extension's worker: the background did not start.
+    expect(hasServiceWorker([page], id)).toBe(false)
+    expect(hasServiceWorker([page, { type: 'service_worker', url: 'chrome-extension://other/background.js' }], id)).toBe(false)
   })
 })

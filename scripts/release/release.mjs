@@ -1,6 +1,8 @@
 // One command for a release: bump the versions, check and package, commit, push, wait for CI, tag,
 // wait for the release workflow, then download what it published and check it against the local
-// build (checksums, contents, versions, and the extension loading in a headless Chrome).
+// build (checksums, contents, versions, and the extension loading in a headless Chrome). The local
+// build is loaded in that Chrome too before anything is pushed, so a build that does not load is
+// never published.
 //
 //   npm run release -- <version> [--cli <version>] [--remote <name>] [--branches a,b]
 //                                [--trailer "<line>"]... [--no-load-check]
@@ -266,14 +268,13 @@ function findTestChrome() {
   return undefined
 }
 
-// Loads the published extension in a throwaway headless Chrome and opens its page: the version it
-// reports and the errors the page throws.
-async function loadCheck(unpacked, version) {
+// Loads an unpacked extension in a throwaway headless Chrome and opens its page: the version it
+// reports, the errors the page throws, and whether the background service worker is running.
+async function loadCheck(unpacked, version, what) {
   const chromePath = findTestChrome()
-  if (!chromePath) {
-    console.log('load check skipped: no Chrome for Testing (npx playwright install chromium)')
-    return
-  }
+  // Missing Chrome stops the release rather than skipping: the check is what keeps a broken build
+  // from being published.
+  if (!chromePath) throw new Error('no Chrome for Testing for the load check: run npx playwright install chromium, or pass --no-load-check')
   const { spawn } = await import('node:child_process')
   const id = extensionId(readJson(join(unpacked, 'manifest.json')).key)
   const profile = mkdtempSync(join(tmpdir(), 'openteam-release-chrome-'))
@@ -312,16 +313,40 @@ async function loadCheck(unpacked, version) {
     await send('Runtime.enable', {}, session)
     await sleep(3000)
     const result = await send('Runtime.evaluate', { expression: '({ version: chrome.runtime.getManifest().version, drawn: document.body.innerText.length })', returnByValue: true }, session)
+    // A service worker that throws while it starts is not registered, so it has no target.
+    const targets = (await send('Target.getTargets')).result?.targetInfos ?? []
     socket.close()
     const value = result.result?.result?.value
-    if (value?.version !== version) throw new Error(`the extension page reports version ${value?.version ?? 'nothing'}`)
-    if (!value.drawn) throw new Error('the extension page drew nothing')
-    if (errors.length) throw new Error(`the extension page threw:\n${errors.slice(0, 3).join('\n')}`)
-    console.log(`the published extension loads: version ${value.version}, no errors`)
+    if (value?.version !== version) throw new Error(`${what}: the extension page reports version ${value?.version ?? 'nothing'}`)
+    if (!value.drawn) throw new Error(`${what}: the extension page drew nothing`)
+    if (errors.length) throw new Error(`${what}: the extension page threw:\n${errors.slice(0, 3).join('\n')}`)
+    if (!hasServiceWorker(targets, id)) throw new Error(`${what}: the background service worker is not running`)
+    console.log(`${what} loads: version ${value.version}, background running, no errors`)
   } finally {
     chrome.kill('SIGKILL')
     await sleep(500)
     rmSync(profile, { recursive: true, force: true })
+  }
+}
+
+export function hasServiceWorker(targets, id) {
+  return targets.some(target => target.type === 'service_worker' && target.url?.startsWith(`chrome-extension://${id}/`))
+}
+
+// The release ZIP as built here, checked before anything is pushed: a build that does not load stops
+// the release while it can still be fixed, instead of being found after it is published.
+export async function checkLocalBuild(zipPath, version, { load = true } = {}) {
+  const work = mkdtempSync(join(tmpdir(), 'openteam-release-local-'))
+  try {
+    const unpacked = join(work, 'extension')
+    execFileSync('unzip', ['-q', zipPath, '-d', unpacked])
+    if (existsSync(join(unpacked, '_metadata'))) throw new Error('the local ZIP holds _metadata/')
+    const manifestVersion = readJson(join(unpacked, 'manifest.json')).version
+    if (manifestVersion !== version) throw new Error(`the local ZIP's manifest says ${manifestVersion}, not ${version}`)
+    if (load) await loadCheck(unpacked, version, 'the local build')
+    else console.log(`the local ZIP says ${version} (load check off)`)
+  } finally {
+    rmSync(work, { recursive: true, force: true })
   }
 }
 
@@ -368,6 +393,7 @@ async function main() {
   })
   console.log(`${slug}: ${tag}${cli ? `, CLI ${cli}` : ''}; pushing ${branches.join(', ')} to ${remote}`)
 
+  const localZip = join(root, 'release', `openteam-extension-${tag}.zip`)
   if (plan.bump) {
     step('Setting the versions')
     bumpVersions(sh, version, cli)
@@ -379,6 +405,8 @@ async function main() {
       sh.show('npm', ['run', 'verify'])
       sh.show('npm', ['run', 'package', '--', '--tag', tag])
       rmSync(join(root, 'dist/_metadata'), { recursive: true, force: true })
+      step('Loading the local build')
+      await checkLocalBuild(localZip, version, { load: options.loadCheck })
       step('Committing')
       sh.run('git', ['add', ...versionFiles])
       sh.run('git', ['commit', '-q', '-m', commitMessage(version, cli, options.trailers)])
@@ -388,11 +416,18 @@ async function main() {
       sh.tryRun('git', ['restore', '--staged', '--worktree', '--source=HEAD', '--', ...versionFiles])
       throw error
     }
-  } else if (!existsSync(join(root, 'release', `openteam-extension-${tag}.zip`))) {
-    step('Packaging (release/ was missing)')
-    sh.show('npm', ['run', 'build'])
-    sh.show('npm', ['run', 'package', '--', '--tag', tag])
-    rmSync(join(root, 'dist/_metadata'), { recursive: true, force: true })
+  } else {
+    if (!existsSync(localZip)) {
+      step('Packaging (release/ was missing)')
+      sh.show('npm', ['run', 'build'])
+      sh.show('npm', ['run', 'package', '--', '--tag', tag])
+      rmSync(join(root, 'dist/_metadata'), { recursive: true, force: true })
+    }
+    // Going on from a commit made earlier: check again before it is published.
+    if (plan.waitRelease) {
+      step('Loading the local build')
+      await checkLocalBuild(localZip, version, { load: options.loadCheck })
+    }
   }
   const sha = sh.run('git', ['rev-parse', 'HEAD'])
 
@@ -416,7 +451,7 @@ async function main() {
   step('Checking the published files')
   const unpacked = verifyPublished(sh, slug, tag, version, cli)
   try {
-    if (options.loadCheck) await loadCheck(unpacked, version)
+    if (options.loadCheck) await loadCheck(unpacked, version, 'the published extension')
   } finally {
     rmSync(resolve(unpacked, '..'), { recursive: true, force: true })
   }
