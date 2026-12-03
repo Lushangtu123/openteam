@@ -158,6 +158,10 @@ export async function openAcpSession(agent, options) {
   let run
   let captured
   let currentMode
+  // The last sign the session was used: a prompt of OpenTeam's, or the agent's own updates and
+  // questions (work someone asked at claude.ai also shows here). The daemon closes a session left
+  // idle too long.
+  let lastActivityAt = Date.now()
   let commands = []
   const commandListeners = new Set()
   let queue = Promise.resolve()
@@ -258,6 +262,8 @@ export async function openAcpSession(agent, options) {
     if (message.method !== 'session/update') return
     const update = message.params?.update
     if (!update || typeof update !== 'object') return
+    // The adapter's own list of commands is not work.
+    if (update.sessionUpdate !== 'available_commands_update') lastActivityAt = Date.now()
     switch (update.sessionUpdate) {
       case 'available_commands_update':
         commands = Array.isArray(update.availableCommands) ? update.availableCommands.map(command => command?.name).filter(name => typeof name === 'string') : []
@@ -299,6 +305,7 @@ export async function openAcpSession(agent, options) {
   }
 
   async function answerAgentRequest(message) {
+    lastActivityAt = Date.now()
     const onEvent = run?.onEvent ?? (() => {})
     try {
       switch (message.method) {
@@ -441,6 +448,7 @@ export async function openAcpSession(agent, options) {
       clearTimeout(timeout)
       input.signal?.removeEventListener('abort', stop)
       run = undefined
+      lastActivityAt = Date.now()
     }
   }
 
@@ -503,6 +511,9 @@ export async function openAcpSession(agent, options) {
     },
     get busy() {
       return Boolean(run) || waitingPrompts > 0
+    },
+    get lastActivityAt() {
+      return run || waitingPrompts > 0 ? Date.now() : lastActivityAt
     },
     get mode() {
       return currentMode

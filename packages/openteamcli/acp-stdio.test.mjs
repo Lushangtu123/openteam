@@ -217,6 +217,21 @@ describe('a session kept open between tasks', () => {
     expect((await session.prompt({ prompt: 'COUNT' })).output).toContain('第 1 个任务')
   })
 
+  it('knows when it was last used: by a task, or by work seen after the task ended (claude.ai)', async () => {
+    const session = await open(claudeLike, { cwd: workspace(), remoteControlName: 'x' })
+    const opened = session.lastActivityAt
+    await new Promise(resolve => setTimeout(resolve, 30))
+    const before = Date.now()
+    await session.prompt({ prompt: 'LATER' })
+    const ended = session.lastActivityAt
+    expect(ended).toBeGreaterThanOrEqual(before)
+    expect(ended).toBeGreaterThan(opened)
+    // The agent goes on by itself after the task: that is use too, though OpenTeam asked nothing.
+    await new Promise(resolve => setTimeout(resolve, 400))
+    expect(session.lastActivityAt).toBeGreaterThan(ended)
+    expect(session.busy).toBe(false)
+  })
+
   it('lets a task wait for the one before it', async () => {
     const session = await open(claudeLike, { cwd: workspace(), remoteControlName: 'x' })
     const events = []

@@ -4,7 +4,8 @@
 // "ESCAPE" in the prompt makes it try to write outside its folder; "SLOW" makes it wait until
 // cancelled; "READ" makes it read hello.txt back; "AWAY" withdraws its permission request
 // (as when the user answers it at claude.ai) and goes on as allowed; "COUNT" says how many prompts
-// this process has answered. MOCK_ACP_RC: it offers /remote-control, as Claude Code's adapter does,
+// this process has answered; "LATER" answers, then says more a little after the prompt ended (as
+// when the user goes on with it at claude.ai). MOCK_ACP_RC: it offers /remote-control, as Claude Code's adapter does,
 // and switches to auto mode when that turns on; it can resume any session but "gone".
 import { join } from 'node:path'
 
@@ -49,6 +50,12 @@ async function prompt(id, params) {
     return
   }
   prompts += 1
+  if (text.includes('LATER')) {
+    say(sessionId, '先这样。')
+    send({ id, result: { stopReason: 'end_turn' } })
+    setTimeout(() => say(sessionId, '（在网页上接着做）'), Number(process.env.MOCK_ACP_LATER_MS ?? 150))
+    return
+  }
   if (text.includes('COUNT')) {
     say(sessionId, `第 ${prompts} 个任务（${mode}，${cwd}）`)
     send({ id, result: { stopReason: 'end_turn' } })

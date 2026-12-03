@@ -1,10 +1,11 @@
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { execFile, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { buildCliRequest, help, siteCheckExitCode } from './openteamcli.mjs'
+import { createControlDaemon } from './openteam-daemon.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -40,6 +41,10 @@ describe('openteamcli command builder', () => {
       kind: 'command',
       command: { action: 'task.post', payload: { chatId: 'chat-1', target: 'all', content: '请评估' } },
     })
+    expect(buildCliRequest(['agent', 'sessions'])).toMatchObject({ kind: 'command', command: { action: 'agent.sessions' } })
+    expect(buildCliRequest(['agent', 'close-session', 'abc-1'])).toMatchObject({ kind: 'command', command: { action: 'agent.session.close', payload: { conversationId: 'abc-1' } } })
+    expect(buildCliRequest(['agent', 'close-session', '--all'])).toMatchObject({ kind: 'command', command: { action: 'agent.session.close', payload: { all: true } } })
+    expect(() => buildCliRequest(['agent', 'close-session'])).toThrow('缺少要关闭的会话 ID')
     expect(buildCliRequest(['memory', 'search', '--chat', 'chat-1', '--role', 'name:后端', '--query', '数据库'])).toMatchObject({
       kind: 'command',
       command: { action: 'memory.search', payload: { chatId: 'chat-1', roleName: '后端', query: '数据库' } },
@@ -108,8 +113,30 @@ describe('openteamcli command builder', () => {
         'openteamcli agent add --preset antigravity --cwd <folder>[,<folder>] [--id <id>] [--name <name>] [--model <model shown in Antigravity>]',
         'openteamcli agent add --id <id> --name <name> --command "<command and arguments>" --cwd <folder>[,<folder>] [--remote-cwd <folder on the remote machine>]',
         'openteamcli agent remove <id>',
+        'openteamcli agent sessions',
+        'openteamcli agent close-session <conversationId> | --all',
       ],
     })
+  })
+
+  it('prints the daemon\'s own error, with its code and hint', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'openteamcli-home-'))
+    mkdirSync(join(home, '.openteam'))
+    writeFileSync(join(home, '.openteam', 'control-token'), 'cli-test-token\n')
+    const daemon = await createControlDaemon({ port: 0, token: 'cli-test-token', logToConsole: false, acpAgents: [] })
+    try {
+      const output = await new Promise(resolveRun => {
+        execFile(process.execPath, [resolve(__dirname, 'openteamcli.mjs'), 'agent', 'close-session', 'nope'], {
+          encoding: 'utf8',
+          env: { ...process.env, HOME: home, OPENTEAM_DAEMON_PORT: String(daemon.port) },
+        }, (error, stdout) => resolveRun({ code: error?.code ?? 0, stdout }))
+      })
+      expect(output.code).toBe(1)
+      expect(JSON.parse(output.stdout)).toMatchObject({ ok: false, error: { code: 'session_not_found', hint: expect.stringContaining('agent sessions') } })
+    } finally {
+      await daemon.close()
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 
   it('runs when invoked through an npm-style bin symlink', () => {

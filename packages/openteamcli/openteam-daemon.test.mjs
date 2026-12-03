@@ -277,6 +277,76 @@ describe('openteam local daemon', () => {
     extension.close()
   })
 
+  it('lists the members\' open sessions, closes them on request (not while working), and closes those left idle', async () => {
+    const { realpathSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'ot-daemon-sessions-')))
+    tempDirs.push(workspace)
+    const logged = []
+    const daemon = await createControlDaemon({
+      port: 0,
+      token: 'test-token',
+      logToConsole: false,
+      keptSessionIdleMs: 1_200,
+      onLog: (event, details) => logged.push({ event, details }),
+      acpAgents: [{ id: 'claude', type: 'stdio', command: process.execPath, args: [resolve(import.meta.dirname, 'test-fixtures/mock-acp-agent.mjs')], env: { MOCK_ACP_RC: '1', MOCK_ACP_LATER_MS: '700' }, keepSession: true, mode: 'default', cwdAllowlist: [workspace] }],
+    })
+    daemons.push(daemon)
+    const extension = new WebSocket(`ws://127.0.0.1:${daemon.port}/ext?profileId=test-profile`, { headers: { Origin: EXTENSION_ORIGIN } })
+    const responses = new Map()
+    const runs = new Map()
+    extension.addEventListener('message', event => {
+      const message = JSON.parse(String(event.data))
+      if (message.type === 'response') responses.set(message.response.id, message.response)
+      if (message.type === 'agent-event') runs.set(message.runId, [...(runs.get(message.runId) ?? []), message.event])
+    })
+    await waitFor(() => daemon.status().extensionConnected)
+    const start = async (id, payload) => {
+      extension.send(JSON.stringify({ type: 'request', request: { id, action: 'agent.run', payload: { agentId: 'claude', cwd: workspace, ...payload } } }))
+      await waitFor(() => responses.has(id))
+      return responses.get(id).data.runId
+    }
+    const finished = runId => waitFor(() => (runs.get(runId) ?? []).some(event => ['done', 'error', 'cancelled'].includes(event.kind)), 5_000)
+    const ask = async (action, payload) => (await authenticatedCommand(daemon, { id: action, action, payload })).json()
+
+    const first = await start('one', { prompt: 'COUNT', title: 'OpenTeam · 群 · 甲' })
+    await finished(first)
+    const conversationId = runs.get(first)[0].conversationId
+    const listed = await ask('agent.sessions')
+    expect(listed).toMatchObject({ ok: true, data: { idleCloseHours: 1_200 / 3_600_000, sessions: [{ agentId: 'claude', conversationId, title: 'OpenTeam · 群 · 甲', cwd: workspace, remoteUrl: `https://claude.ai/code/remote-${conversationId}`, busy: false }] } })
+    expect(Date.parse(listed.data.sessions[0].lastActiveAt)).toBeGreaterThan(0)
+    // The list needs the token: /status answers anyone on this machine.
+    expect(JSON.stringify(daemon.status())).not.toContain(conversationId)
+
+    // A session at work is not closed; stopping the reply comes first.
+    const slow = await start('slow', { prompt: 'SLOW', conversationId })
+    await waitFor(async () => (await ask('agent.sessions')).data.sessions[0]?.busy === true, 3_000)
+    expect(await ask('agent.session.close', { conversationId })).toMatchObject({ ok: false, error: { code: 'session_busy' } })
+    expect(await ask('agent.session.close', { all: true })).toMatchObject({ ok: true, data: { closed: [], busy: [conversationId] } })
+    extension.send(JSON.stringify({ type: 'request', request: { id: 'stop', action: 'agent.cancel', payload: { runId: slow } } }))
+    await finished(slow)
+
+    expect(await ask('agent.session.close', { conversationId: 'nope' })).toMatchObject({ ok: false, error: { code: 'session_not_found' } })
+    expect(await ask('agent.session.close', {})).toMatchObject({ ok: false, error: { code: 'invalid_payload' } })
+    // A stopped task's session closes by itself (the adapter may not stop at once); else it is closed here.
+    await waitFor(async () => (await ask('agent.sessions')).data.sessions.every(session => !session.busy), 3_000)
+    const left = (await ask('agent.sessions')).data.sessions
+    if (left.length) expect(await ask('agent.session.close', { conversationId })).toMatchObject({ ok: true, data: { closed: [conversationId] } })
+    expect((await ask('agent.sessions')).data.sessions).toEqual([])
+
+    // Its next task resumes the conversation.
+    const again = await start('again', { prompt: 'LATER', conversationId })
+    await finished(again)
+    expect(runs.get(again)[0]).toMatchObject({ conversationId, continued: true })
+    // Work seen after the task (claude.ai) keeps it open past the idle time counted from the task.
+    await new Promise(resolve => setTimeout(resolve, 1_400))
+    expect((await ask('agent.sessions')).data.sessions).toHaveLength(1)
+    // Left idle: closed, and said so in the log.
+    await waitFor(async () => (await ask('agent.sessions')).data.sessions.length === 0, 3_000)
+    expect(logged).toContainEqual({ event: 'agent:session-idle', details: expect.objectContaining({ agentId: 'claude', conversationId }) })
+    extension.close()
+  }, 20_000)
+
   it('runs an Antigravity member for the extension in a conversation of its own, titled as OpenTeam asks', async () => {
     const { realpathSync } = await import('node:fs')
     const { standIn, userInput, answer, command } = await import('./test-fixtures/antigravity-stand-in.mjs')
@@ -617,7 +687,7 @@ function authenticatedCommand(daemon, body) {
 async function waitFor(predicate, timeoutMs = 1_000) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
-    if (predicate()) return
+    if (await predicate()) return
     await new Promise(resolve => setTimeout(resolve, 10))
   }
   throw new Error('waitFor timed out')

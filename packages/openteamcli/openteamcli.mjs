@@ -173,6 +173,14 @@ export function buildCliRequest(argv) {
     if (subcommand === 'add') return { kind: 'agent-add', agent: agentFromOptions(options) }
     if (subcommand === 'remove') return { kind: 'agent-remove', id: positional(rest, 0) ?? requireOption(options, 'id') }
     if (subcommand === 'list') return command('agent.list')
+    // Claude Code members' sessions the daemon keeps open between tasks.
+    if (subcommand === 'sessions') return command('agent.sessions')
+    if (subcommand === 'close-session') {
+      const conversationId = positional(rest, 0) ?? (typeof options.conversation === 'string' ? options.conversation : undefined)
+      if (options.all === true) return command('agent.session.close', { all: true })
+      if (!conversationId) throw new Error('缺少要关闭的会话 ID（或用 --all）')
+      return command('agent.session.close', { conversationId })
+    }
     if (subcommand === 'run') return command('agent.run', {
       agentId: requireOption(options, 'agent'),
       prompt: requireOption(options, 'content'),
@@ -191,9 +199,11 @@ async function main(argv) {
     if (result !== undefined) writeJson(result)
     if (request.kind === 'command' && request.command.action === 'site.check') process.exitCode = siteCheckExitCode(result)
   } catch (error) {
+    // The daemon's own error, with its code and hint, when it answered with one.
+    const answered = error?.data?.error
     writeJson({
       ok: false,
-      error: {
+      error: answered && typeof answered.message === 'string' ? answered : {
         code: 'cli_error',
         message: error instanceof Error ? error.message : String(error),
       },
@@ -349,7 +359,11 @@ async function daemonStatusReport() {
   const agent = launchAgent().status()
   try {
     const status = await getDaemonStatus()
-    return { ...status, launchAgent: describeLaunchAgent(agent, status.pid) }
+    // The members' open sessions: asked with the token, since /status answers anyone on this machine.
+    const sessions = await daemonFetch('/command', { method: 'POST', body: { id: newCommandId(), action: 'agent.sessions' } })
+      .then(result => result?.data?.sessions)
+      .catch(() => undefined)
+    return { ...status, ...(Array.isArray(sessions) ? { keptSessions: sessions } : {}), launchAgent: describeLaunchAgent(agent, status.pid) }
   } catch (error) {
     process.exitCode = 1
     return {
@@ -658,6 +672,8 @@ export function help() {
       'openteamcli agent add --preset antigravity --cwd <folder>[,<folder>] [--id <id>] [--name <name>] [--model <model shown in Antigravity>]',
       'openteamcli agent add --id <id> --name <name> --command "<command and arguments>" --cwd <folder>[,<folder>] [--remote-cwd <folder on the remote machine>]',
       'openteamcli agent remove <id>',
+      'openteamcli agent sessions',
+      'openteamcli agent close-session <conversationId> | --all',
     ],
   }
 }

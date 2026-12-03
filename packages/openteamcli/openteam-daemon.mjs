@@ -41,6 +41,11 @@ export async function createControlDaemon(options = {}) {
   // keptSessionKey); the least recently used one closes when there are too many.
   const keptSessions = new Map()
   const maxKeptSessions = options.maxKeptSessions ?? MAX_KEPT_SESSIONS
+  // A session nobody has used for this long (OpenTeam nor claude.ai) closes; the member's next task
+  // resumes its conversation, under the same link.
+  const keptSessionIdleMs = options.keptSessionIdleMs ?? KEPT_SESSION_IDLE_MS
+  const idleSweep = setInterval(closeIdleSessions, Math.min(keptSessionIdleMs / 4, IDLE_SWEEP_MAX_MS))
+  idleSweep.unref?.()
   let extension
 
   function log(event, details = {}) {
@@ -199,6 +204,10 @@ export async function createControlDaemon(options = {}) {
         return readAgent(command)
       case 'agent.cancel':
         return cancelAgent(command)
+      case 'agent.sessions':
+        return success(command.id, { sessions: keptSessionList(), idleCloseHours: keptSessionIdleMs / 3_600_000 })
+      case 'agent.session.close':
+        return closeKeptSessions(command)
       default:
         return undefined
     }
@@ -535,7 +544,7 @@ export async function createControlDaemon(options = {}) {
         signal: opening.signal,
       })
       // A second task for the member while this one starts waits for the same session.
-      entry = { opening: started, lastUsed: Date.now() }
+      entry = { opening: started, lastUsed: Date.now(), agentId: agent.id, title: input.title, cwd: input.cwd, openedAt: Date.now() }
       if (savedKey) keptSessions.set(savedKey, entry)
       try {
         session = await started
@@ -577,16 +586,71 @@ export async function createControlDaemon(options = {}) {
   // Closes the least recently used idle sessions beyond the limit. A member whose session closed
   // resumes it with its next task; until then, what is typed at claude.ai waits there.
   function closeExtraSessions() {
-    const open = [...new Set(keptSessions.values())].filter(entry => entry.session?.alive)
+    const open = openKeptSessions()
     let extra = open.length - maxKeptSessions
-    for (const entry of open.filter(item => !item.session.busy).sort((left, right) => left.lastUsed - right.lastUsed)) {
+    for (const entry of open.filter(item => !item.session.busy).sort((left, right) => lastActive(left) - lastActive(right))) {
       if (extra <= 0) break
       void entry.session.close()
       extra -= 1
     }
   }
 
+  function openKeptSessions() {
+    return [...new Set(keptSessions.values())].filter(entry => entry.session?.alive)
+  }
+
+  // The last use: a task of OpenTeam's, or work in the session seen from the agent (claude.ai).
+  function lastActive(entry) {
+    return Math.max(entry.lastUsed, entry.session.lastActivityAt ?? 0)
+  }
+
+  // `agent sessions`: the members' sessions open now. The link is the member's conversation at
+  // claude.ai; it needs the user's sign-in there.
+  function keptSessionList() {
+    return openKeptSessions().map(entry => ({
+      agentId: entry.agentId,
+      conversationId: entry.session.sessionId,
+      ...(entry.title ? { title: entry.title } : {}),
+      cwd: entry.cwd,
+      ...(entry.session.remoteUrl ? { remoteUrl: entry.session.remoteUrl } : {}),
+      busy: entry.session.busy,
+      openedAt: new Date(entry.openedAt).toISOString(),
+      lastActiveAt: new Date(lastActive(entry)).toISOString(),
+    })).sort((left, right) => right.lastActiveAt.localeCompare(left.lastActiveAt))
+  }
+
+  // `agent close-session <conversationId>` or `--all`: ends the session's process. One working on a
+  // task is left open (stop the reply in OpenTeam first). The conversation stays: the member's next
+  // task resumes it.
+  async function closeKeptSessions(command) {
+    const input = command.payload && typeof command.payload === 'object' ? command.payload : {}
+    const all = input.all === true
+    const conversationId = readString(input.conversationId)
+    if (!all && !conversationId) return failure(command.id, 'invalid_payload', '缺少要关闭的会话 ID（或用 --all）。')
+    const chosen = openKeptSessions().filter(entry => all || entry.session.sessionId === conversationId)
+    if (!all && chosen.length === 0) return failure(command.id, 'session_not_found', `没有开着的会话：${conversationId}`, '用 openteamcli agent sessions 查看开着的会话。')
+    const busy = chosen.filter(entry => entry.session.busy)
+    if (!all && busy.length > 0) return failure(command.id, 'session_busy', '这个会话正在做任务，没有关闭。', '先在 OpenTeam 里停止这位成员的回复，再关闭。')
+    const closing = chosen.filter(entry => !entry.session.busy)
+    for (const entry of closing) log('agent:session-close-requested', { agentId: entry.agentId, conversationId: entry.session.sessionId })
+    await Promise.all(closing.map(entry => entry.session.close()))
+    return success(command.id, {
+      closed: closing.map(entry => entry.session.sessionId),
+      ...(busy.length ? { busy: busy.map(entry => entry.session.sessionId) } : {}),
+    })
+  }
+
+  function closeIdleSessions() {
+    const now = Date.now()
+    for (const entry of openKeptSessions()) {
+      if (entry.session.busy || now - lastActive(entry) < keptSessionIdleMs) continue
+      log('agent:session-idle', { agentId: entry.agentId, conversationId: entry.session.sessionId, idleMinutes: Math.round((now - lastActive(entry)) / 60_000) })
+      void entry.session.close()
+    }
+  }
+
   async function close() {
+    clearInterval(idleSweep)
     for (const run of agentRuns.values()) if (run.status === 'running') run.cancel?.()
     await Promise.all([...new Set(keptSessions.values())].map(entry => entry.session?.close()))
     for (const entry of pending.values()) clearTimeout(entry.timeout)
@@ -633,6 +697,9 @@ function normalizeCommand(raw) {
 
 // Members' sessions kept open at once (each is a Claude Code process).
 const MAX_KEPT_SESSIONS = 6
+// A kept session left idle this long closes (checked every 10 minutes at most).
+const KEPT_SESSION_IDLE_MS = 24 * 60 * 60 * 1000
+const IDLE_SWEEP_MAX_MS = 10 * 60 * 1000
 
 function keptSessionKey(agentId, fingerprint, cwd, conversationId) {
   return JSON.stringify([agentId, fingerprint, cwd, conversationId])
