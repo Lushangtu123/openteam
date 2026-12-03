@@ -178,6 +178,55 @@ npx skills add . --skill openteam-control
 
 电脑重启后守护进程不会自动启动。在 macOS 上，`npm run openteamcli -- daemon install` 会把它添加为登录时启动的 LaunchAgent；`daemon uninstall` 可移除。智能体也可以在另一台机器上运行（例如虚拟机里的 DeepSeek Harness，通过 SSH 启动），见其中的「远程智能体」。全部命令见 [OpenTeam CLI](packages/openteamcli/README.zh-CN.md)。
 
+## 常见问题
+
+### Chrome 提示「Failed to load extension」，原因是 `Cannot load extension with file or directory name _metadata`
+
+扩展文件夹里有以 `_` 开头、Chrome 不认识的文件或文件夹，最常见的是 iCloud 同步留下的副本（例如 `_metadata 2`）：扩展放在「文稿」「桌面」这类开着 iCloud 同步的文件夹里时会出现。删掉这个带数字后缀的副本，再点重新加载（`_metadata` 本身是 Chrome 生成的，删掉也会重新生成）。最好把扩展放在不同步的文件夹里。
+
+### 「OpenTeam 的后台还是更新前的版本，不认识这个操作」或「OpenTeam 后台暂时没有响应」
+
+页面已经是新版本，后台还在跑旧代码（只刷新了页面），或者扩展刚重新加载。到 `chrome://extensions` 点 OpenTeam 的重新加载按钮，再刷新 OpenTeam 页面。
+
+### 成员显示异常、「站点阻断，请检查登录状态或处理 Cookie 弹窗」或「网页 20 秒内没有连上 OpenTeam」
+
+多数是那个 AI 网站没有登录、弹出了 Cookie 或公告窗口，或者网络不通。在新标签页打开这个网站，登录并关掉弹窗，再回到 OpenTeam 点成员上的「重新加载」。
+
+### 成员显示「网站不允许嵌入」
+
+这个网站拒绝在其他页面里打开，OpenTeam 不会绕过。这个模型可以改用 API 成员（在设置的「模型」里添加）。
+
+### 「已检测到另一个 OpenTeam 页面正在运行」
+
+同时开了两个 OpenTeam（两个标签页，或者标签页加侧边栏）。两个页面会争用同样的 AI 网页，成员可能不可用、回复被截断。只留一个，关掉其他的。
+
+### 某个网站没发出消息，或者说额度用完了
+
+免费账号常有每天的次数限制，排队人多时也可能发不出去。到那个网站的页面看具体原因；额度用完时等它恢复，或者换一位成员回答。
+
+### 回复没读完，成员页面就关闭或重新加载了
+
+OpenTeam 页面被关闭或刷新时，正在写的回复只读到一部分。网站上通常已经写完，点这条回复下方的「重新同步完整回复」再读一次。
+
+### 设置里显示「未连接 OpenTeam CLI daemon」
+
+守护进程没在运行，电脑重启后它不会自动启动。运行 `openteamcli daemon start`；在 macOS 上可以用 `openteamcli daemon install` 让它登录时自动启动。`openteamcli doctor` 会检查守护进程和扩展的连接。
+
+### 设置里的「本机智能体控制」变成黄点，说 CLI 需要更新
+
+正在运行的 CLI 比这个版本的 OpenTeam 旧，部分功能不会生效。运行提示里的两条命令：
+
+```bash
+npm install -g https://github.com/Lushangtu123/openteam/releases/latest/download/openteamcli.tgz
+openteamcli daemon restart
+```
+
+只装新版本不重启，守护进程还是旧的，提示不会消失。
+
+### 本机智能体成员提示「本地智能体工作目录不在允许范围内」
+
+给成员选的文件夹不在添加智能体时 `--cwd` 给的文件夹里。用同一个预设重新添加，把新文件夹也写上，例如 `openteamcli agent add --preset claude-code --cwd ~/旧文件夹,~/新文件夹`（同一个 id 会替换原来的设置，不用重启守护进程）。
+
 ## 开发
 
 ```bash

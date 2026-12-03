@@ -180,6 +180,55 @@ From anywhere else, `npx skills add Lushangtu123/openteam --skill openteam-contr
 
 The daemon does not start by itself after a restart. On macOS, `npm run openteamcli -- daemon install` adds it as a LaunchAgent that starts at login; `daemon uninstall` removes it. An agent can also run on another machine (DeepSeek Harness in a VM, say, started over SSH): see Remote agents there. See [OpenTeam CLI](packages/openteamcli/README.md) for all commands.
 
+## Troubleshooting
+
+### Chrome says "Failed to load extension": `Cannot load extension with file or directory name _metadata`
+
+The extension folder holds a file or folder starting with `_` that Chrome does not know, most often a copy left by iCloud (such as `_metadata 2`) when the folder is in Documents or Desktop with iCloud sync on. Delete that copy with the number and reload (`_metadata` itself is Chrome's and comes back if deleted). A folder that is not synced avoids it.
+
+### "OpenTeam's background is still the version from before the update and does not know this action", or "OpenTeam's background is not responding"
+
+The page is the new version while the background still runs the old code (only the page was reloaded), or the extension was just reloaded. Click the reload button on OpenTeam in `chrome://extensions`, then reload the OpenTeam page.
+
+### A member shows an error, a site block warning, or "The page did not connect to OpenTeam within 20 seconds"
+
+Usually the AI site is not signed in, shows a cookie or announcement dialog, or the network is down. Open the site in a new tab, sign in and close the dialog, then click Reload on the member in OpenTeam.
+
+### A member shows "Site blocks embedding"
+
+The site refuses to open inside another page, and OpenTeam does not work around it. Add that model as an API member instead (Settings, Models).
+
+### OpenTeam says another OpenTeam page is running
+
+Two OpenTeam pages are open (two tabs, or a tab and the side panel). They compete for the same AI pages, so members can become unavailable and replies get cut short. Keep one and close the others.
+
+### A site did not send the message, or says its limit is reached
+
+Free accounts often have a daily limit, and a busy site may not take the message. Check the site's page for the reason; wait for the limit to reset, or let another member answer.
+
+### A reply was not read to the end before the member's page closed or reloaded
+
+Closing or reloading the OpenTeam page while a member writes leaves only part of the reply. The site has usually finished it: click Resync full reply under the reply to read it again.
+
+### Settings say "Not connected to OpenTeam CLI daemon"
+
+The daemon is not running; it does not start by itself after a restart. Run `openteamcli daemon start`, or on macOS `openteamcli daemon install` to start it at login. `openteamcli doctor` checks the daemon and the extension's connection.
+
+### Local agent control turns yellow and says the CLI needs updating
+
+The running CLI is older than this version of OpenTeam, so some features will not work. Run the two commands it shows:
+
+```bash
+npm install -g https://github.com/Lushangtu123/openteam/releases/latest/download/openteamcli.tgz
+openteamcli daemon restart
+```
+
+Installing without the restart leaves the old daemon running, and the notice stays.
+
+### A local agent member says its working folder is not allowed
+
+The folder chosen for the member is not under a folder given with `--cwd` when the agent was added. Add it again with the same preset and both folders, for example `openteamcli agent add --preset claude-code --cwd ~/old-folder,~/new-folder` (the same id replaces the earlier entry; no daemon restart needed).
+
 ## Development
 
 ```bash
