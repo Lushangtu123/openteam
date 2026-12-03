@@ -2985,7 +2985,9 @@ select.reply-compare-select {
   scrollbar-gutter: auto;
 }
 
-.team-formation-modal .modal-header {
+/* The setup window's header and close button; the team-up card in the same backdrop has no inset
+   and keeps the usual window header, its close button at the top right. */
+.team-formation-modal .team-setup-dialog .modal-header {
   flex: 0 0 auto;
   margin: 0;
   padding: 24px var(--team-dialog-inset) 18px;
@@ -2996,9 +2998,14 @@ select.reply-compare-select {
   min-width: 0;
 }
 
-.team-formation-modal .modal-close {
+.team-formation-modal .team-setup-dialog .modal-close {
   top: 20px;
   right: var(--team-dialog-inset);
+}
+
+/* The card's rows are spaced by its grid gap. */
+.team-card-dialog .modal-header {
+  margin-bottom: 0;
 }
 
 .team-formation-modal .team-setup-form {

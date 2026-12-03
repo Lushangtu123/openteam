@@ -1615,3 +1615,14 @@
   background-position: right 6px center;
   background-size: 14px 14px;
 }
+
+/* A narrow sidebar has no room for the 群聊 label beside OpenTeam: it would run under the ＋ button. */
+.sidebar > .panel-header {
+  container-type: inline-size;
+}
+
+@container (max-width: 259px) {
+  :root[data-theme] .sidebar-section-label {
+    display: none;
+  }
+}

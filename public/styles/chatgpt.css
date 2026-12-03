@@ -1071,8 +1071,14 @@
 }
 
 :root[data-theme] .settings-modal .settings-segment {
-  flex: none;
-  width: 216px;
+  flex: 0 1 216px;
+  min-width: 0;
+}
+
+/* Where the window is narrow the buttons give way: the title beside them keeps its longest word
+   instead of running under them. */
+:root[data-theme] .settings-modal .settings-row:has(> .settings-segment) > .settings-row-text {
+  min-width: min-content;
 }
 
 :root[data-theme] .settings-action {

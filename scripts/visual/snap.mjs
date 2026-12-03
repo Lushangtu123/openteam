@@ -3,7 +3,11 @@
 // a stylesheet cleanup. Both styles, both themes, 30 screens, and three window widths: 144 images.
 // Animations, clocks and the caret are frozen; members answer from a local mock API. Each screen is
 // also checked for accessibility problems with axe-core (WCAG 2.2 A and AA, and its best practices),
-// listed in a11y.txt.
+// listed in a11y.txt, and for buttons drawn over text, listed in overlaps.txt.
+//
+// With --narrow it then opens every screen again, and each settings tab, at 720 and 390 pixels wide in
+// both styles (light only: the themes share their layout), checking for covered text; a screen with
+// a new case also gets a screenshot in overlaps/. It takes several minutes more.
 //
 //   npm run build
 //   npm run visual:snap -- test-artifacts/visual/before
@@ -20,8 +24,11 @@ import { createServer } from 'node:http'
 import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createControlDaemon } from '../../packages/openteamcli/openteam-daemon.mjs'
+import { findCoveredText } from './overlaps.mjs'
 
-const out = resolve(process.argv[2] ?? 'test-artifacts/visual/current')
+const args = process.argv.slice(2)
+const narrow = args.includes('--narrow')
+const out = resolve(args.find(arg => !arg.startsWith('--')) ?? 'test-artifacts/visual/current')
 const dist = resolve(process.env.OPENTEAM_DIST ?? 'dist')
 if (!existsSync(join(dist, 'manifest.json'))) throw new Error(`No built extension in ${dist}: run npm run build first.`)
 mkdirSync(out, { recursive: true })
@@ -179,6 +186,21 @@ try {
         a11y.set(key, found)
       }
     }
+  }
+  // Text a button covers, each case once, with the screens it was seen on.
+  const overlaps = new Map()
+  const checkOverlaps = async screen => {
+    const raw = await evaluate(`JSON.stringify((${findCoveredText.toString()})())`)
+    if (typeof raw !== 'string' || raw.startsWith('EXCEPTION')) { pageErrors.push(`overlap check on ${screen}: ${raw}`); return 0 }
+    let added = 0
+    for (const item of JSON.parse(raw)) {
+      const key = `${item.control} over ${item.where} "${item.text}"`
+      const found = overlaps.get(key) ?? { ...item, screens: [] }
+      if (!overlaps.has(key)) added += 1
+      found.screens.push(screen)
+      overlaps.set(key, found)
+    }
+    return added
   }
   const click = sel => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return 'missing'; el.click(); return 'ok' })()`)
   const closeAll = () => evaluate(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); document.querySelectorAll('.modal-close').forEach(b => b.offsetParent && b.click()); document.body.click(); return 'ok' })()`)
@@ -358,6 +380,7 @@ try {
       await sleep(450)
       await shot(`${screen}-${name}-${style}`)
       await audit(`${screen}-${name}-${style}`)
+      await checkOverlaps(`${screen}-${name}-${style}`)
       await closeAll()
       await sendMouseAway()
       if (screen in { 'reply-error': 1, 'cross-review': 1, discussion: 1, 'project-board': 1, 'team-card': 1, approval: 1 }) await backToMain()
@@ -371,8 +394,34 @@ try {
       await sleep(400)
       await shot(`chat-${width}-${name}-${style}`)
       await audit(`chat-${width}-${name}-${style}`)
-      if (width <= 720) { await click('#open-chat-list'); await sleep(350); await shot(`chat-list-${width}-${name}-${style}`); await audit(`chat-list-${width}-${name}-${style}`); await closeAll() }
-      if (width === 390) { await openMemberProfile(); await sleep(350); await shot(`member-profile-${width}-${name}-${style}`); await audit(`member-profile-${width}-${name}-${style}`); await closeAll(); await sleep(250); await evaluate('location.reload()'); await sleep(1600) }
+      await checkOverlaps(`chat-${width}-${name}-${style}`)
+      if (width <= 720) { await click('#open-chat-list'); await sleep(350); await shot(`chat-list-${width}-${name}-${style}`); await audit(`chat-list-${width}-${name}-${style}`); await checkOverlaps(`chat-list-${width}-${name}-${style}`); await closeAll() }
+      if (width === 390) { await openMemberProfile(); await sleep(350); await shot(`member-profile-${width}-${name}-${style}`); await audit(`member-profile-${width}-${name}-${style}`); await checkOverlaps(`member-profile-${width}-${name}-${style}`); await closeAll(); await sleep(250); await evaluate('location.reload()'); await sleep(1600) }
+    }
+    await size(1440, 900)
+  }
+  if (narrow) {
+    // Every screen again where space is short, and the settings tabs the screenshots do not open.
+    mkdirSync(join(out, 'overlaps'), { recursive: true })
+    const settingsTabs = ['general', 'models', 'replies', 'memory', 'pages', 'agent', 'data'].map(tab => [`settings-${tab}`, async () => { await click('#settings-button'); await click(`[data-settings-tab="${tab}"]`) }])
+    for (const style of ['chatgpt', 'grok']) {
+      await theme('light', style)
+      for (const [width, height] of [[1440, 900], [720, 800], [390, 844]]) {
+        await size(width, height)
+        const list = width === 1440 ? settingsTabs : [...screens, ...settingsTabs]
+        for (const [screen, open] of list) {
+          await open()
+          await sleep(450)
+          const name = `${screen}-${width}-light-${style}`
+          if (await checkOverlaps(name)) await shot(`overlaps/${name}`)
+          await closeAll()
+          await sendMouseAway()
+          if (screen in { 'reply-error': 1, 'cross-review': 1, discussion: 1, 'project-board': 1, 'team-card': 1, approval: 1 }) await backToMain()
+          await sleep(250)
+          await evaluate('location.reload()')
+          await sleep(1600)
+        }
+      }
     }
     await size(1440, 900)
   }
@@ -394,6 +443,9 @@ try {
   writeFileSync(join(out, 'a11y.txt'), [...byRule].map(([id, list]) => `${id} (${list[0].impact}): ${list[0].help}\n` + list.map(problem => `  ${problem.target}\n    ${problem.summary}\n    on ${problem.screens.length} screens: ${problem.screens.slice(0, 4).join(', ')}${problem.screens.length > 4 ? ', ...' : ''}`).join('\n')).join('\n\n') + (problems.length ? '\n' : '')
     + (accepted.length ? `\nAccepted:\n${accepted.map(problem => `  ${problem.id} ${problem.target}: ${A11Y_ACCEPTED[`${problem.id} ${problem.target}`]}`).join('\n')}\n` : ''))
   console.log(`${problems.length} accessibility problems${problems.length ? ` (${[...byRule].map(([id, list]) => `${id} ${list.length}`).join(', ')}), listed in a11y.txt` : ''} (plus ${accepted.length} accepted)`)
+  const overlapList = [...overlaps.values()].sort((a, b) => a.control.localeCompare(b.control))
+  writeFileSync(join(out, 'overlaps.txt'), overlapList.map(item => `${item.control}\n  covers ${item.overlap} of "${item.text}" in ${item.where}\n  on ${item.screens.length} screens: ${item.screens.slice(0, 6).join(', ')}${item.screens.length > 6 ? ', ...' : ''}`).join('\n\n') + (overlapList.length ? '\n' : ''))
+  console.log(`${overlapList.length} places where a button covers text${overlapList.length ? ', listed in overlaps.txt' : ''}`)
   console.log(`${uniqueErrors.length} distinct page and background errors${uniqueErrors.length ? ':\n  ' + uniqueErrors.join('\n  ') : ''} (plus ${expectedCount} expected from the failing member)`)
 } finally {
   chrome.kill()
