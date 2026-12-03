@@ -326,7 +326,14 @@
   }
 }
 
-@media (max-width: 560px) {
+/* The reply switches show only their icons when the input bar has no room for their words, so they
+   do not slide over the mic and send buttons: about 550px with every button shown in Chinese, 680px
+   with the longer English labels. Narrower still, the round buttons get smaller too. */
+:root[data-theme] .composer-actions {
+  container-type: inline-size;
+}
+
+@container (max-width: 559px) {
   :root[data-theme] .composer-chip {
     width: 32px;
     justify-content: center;
@@ -335,6 +342,27 @@
 
   :root[data-theme] .composer-chip span {
     display: none;
+  }
+}
+
+@container (max-width: 689px) {
+  :root[data-theme][lang="en"] .composer-chip {
+    width: 32px;
+    justify-content: center;
+    padding: 0;
+  }
+
+  :root[data-theme][lang="en"] .composer-chip span {
+    display: none;
+  }
+}
+
+@container (max-width: 379px) {
+  :root[data-theme] .composer-actions > .composer-attach,
+  :root[data-theme] .composer-actions > #send-message {
+    width: 30px;
+    min-width: 0;
+    height: 30px;
   }
 }
 

@@ -3175,6 +3175,7 @@ select:focus {
   max-height: calc(100vh - 42px);
   min-height: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   gap: 14px;
   overflow: hidden;
@@ -4366,5 +4367,16 @@ select:focus {
   .orchestration-template-trigger,
   .orchestration-auto {
     min-height: 40px;
+  }
+}
+
+/* A narrow window puts the run limit on its own line, so 保存 and 运行 stay inside the window. */
+@media (max-width: 560px) {
+  .orchestration-footer {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .orchestration-rounds-field {
+    grid-column: 1 / -1;
   }
 }

@@ -242,7 +242,7 @@ To publish a release, run `npm run release -- <version>` (add `--cli <version>` 
 
 By hand: set the same version in `package.json` and `public/manifest.json`, commit, and push a tag `v<version>`. The release workflow checks the versions, runs the checks and attaches the files to a GitHub release.
 
-`npm run visual:snap -- <folder>` and `npm run visual:compare -- <before> <after>` take screenshots of every screen (both looks, both themes, three widths) and compare two sets, with an accessibility check on each screen and a check for buttons drawn over text (`overlaps.txt`). Add `--narrow` to check every screen and settings tab again at 720 and 390 px wide.
+`npm run visual:snap -- <folder>` and `npm run visual:compare -- <before> <after>` take screenshots of every screen (both looks, both themes, three widths) and compare two sets, with an accessibility check on each screen and a check for buttons drawn over text (`overlaps.txt`). Add `--narrow` to check every screen and settings tab again at 720 and 390 px wide, and `--en` to check the English interface, whose labels are longer.
 
 ## Permissions and Privacy
 

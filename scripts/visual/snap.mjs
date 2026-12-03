@@ -9,6 +9,10 @@
 // both styles (light only: the themes share their layout), checking for covered text; a screen with
 // a new case also gets a screenshot in overlaps/. It takes several minutes more.
 //
+// With --en the screens are opened in the English interface (the groups are still set up in Chinese,
+// which the mock members answer, and the empty screens before that stay Chinese). English labels
+// are longer, so it is the run that finds text that no longer fits.
+//
 //   npm run build
 //   npm run visual:snap -- test-artifacts/visual/before
 //   (make the change, build again)
@@ -28,6 +32,7 @@ import { findCoveredText } from './overlaps.mjs'
 
 const args = process.argv.slice(2)
 const narrow = args.includes('--narrow')
+const english = args.includes('--en')
 const out = resolve(args.find(arg => !arg.startsWith('--')) ?? 'test-artifacts/visual/current')
 const dist = resolve(process.env.OPENTEAM_DIST ?? 'dist')
 if (!existsSync(join(dist, 'manifest.json'))) throw new Error(`No built extension in ${dist}: run npm run build first.`)
@@ -145,7 +150,22 @@ try {
       void send('Runtime.runIfWaitingForDebugger', {}, m.params.sessionId)
     }
   })
-  const send = (method, params = {}, sessionId) => new Promise(resolve => { nextId += 1; pending.set(nextId, resolve); ws.send(JSON.stringify({ id: nextId, method, params, ...(sessionId ? { sessionId } : {}) })) })
+  // The screen being opened, named in errors.
+  let current = 'setup'
+  // A call the page never answers (a message the background drops, say) is an error, and the run
+  // goes on instead of waiting forever.
+  const send = (method, params = {}, sessionId) => new Promise(resolve => {
+    nextId += 1
+    const id = nextId
+    pending.set(id, resolve)
+    setTimeout(() => {
+      if (!pending.has(id)) return
+      pending.delete(id)
+      pageErrors.push(`no answer in 60 s to ${method} on ${current}${params.expression ? `: ${params.expression.slice(0, 80)}` : ''}`)
+      resolve({ result: { exceptionDetails: { exception: { description: 'no answer in 60 s' } } } })
+    }, 60_000)
+    ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
+  })
   const { result: { targetId } } = await send('Target.createTarget', { url: 'about:blank' })
   const { result: { sessionId } } = await send('Target.attachToTarget', { targetId, flatten: true })
   await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId)
@@ -168,7 +188,7 @@ try {
     await freeze()
     await sleep(350)
     const { result } = await send('Page.captureScreenshot', { format: 'png' }, sessionId)
-    writeFileSync(join(out, `${name}.png`), Buffer.from(result.data, 'base64'))
+    if (result?.data) writeFileSync(join(out, `${name}.png`), Buffer.from(result.data, 'base64'))
   }
   // Problems found, each once (rule and element), with the screens it was seen on.
   const a11y = new Map()
@@ -201,6 +221,12 @@ try {
       overlaps.set(key, found)
     }
     return added
+  }
+  // Written after each pass too, so a run that stops later keeps what it found.
+  const writeOverlaps = () => {
+    const list = [...overlaps.values()].sort((a, b) => a.control.localeCompare(b.control))
+    writeFileSync(join(out, 'overlaps.txt'), list.map(item => `${item.control}\n  covers ${item.overlap} of "${item.text}" in ${item.where}\n  on ${item.screens.length} screens: ${item.screens.slice(0, 6).join(', ')}${item.screens.length > 6 ? ', ...' : ''}`).join('\n\n') + (list.length ? '\n' : ''))
+    return list
   }
   const click = sel => evaluate(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return 'missing'; el.click(); return 'ok' })()`)
   const closeAll = () => evaluate(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); document.querySelectorAll('.modal-close').forEach(b => b.offsetParent && b.click()); document.body.click(); return 'ok' })()`)
@@ -321,6 +347,7 @@ try {
   await waitFor(`s => Object.values(s.rolesById).some(r => r.chatId === '${extraChats.approval}' && r.pendingApproval)`, 20000)
 
   await evaluate(runtime(`{ type: 'GROUP_CHAT_SWITCH', chatId: ${JSON.stringify(mainChatId)} }`))
+  if (english) await evaluate(runtime(`{ type: 'GROUP_SETTINGS_UPDATE', language: 'en' }`))
   await evaluate('location.reload()')
   await sleep(1800)
 
@@ -376,6 +403,8 @@ try {
   for (const [name, style] of looks) {
     await theme(name, style)
     for (const [screen, open] of screens) {
+      current = `${screen}-${name}-${style}`
+      console.log(current)
       await open()
       await sleep(450)
       await shot(`${screen}-${name}-${style}`)
@@ -400,6 +429,7 @@ try {
     }
     await size(1440, 900)
   }
+  writeOverlaps()
   if (narrow) {
     // Every screen again where space is short, and the settings tabs the screenshots do not open.
     mkdirSync(join(out, 'overlaps'), { recursive: true })
@@ -410,6 +440,8 @@ try {
         await size(width, height)
         const list = width === 1440 ? settingsTabs : [...screens, ...settingsTabs]
         for (const [screen, open] of list) {
+          current = `${screen}-${width}-light-${style}`
+          console.log(current)
           await open()
           await sleep(450)
           const name = `${screen}-${width}-light-${style}`
@@ -443,8 +475,7 @@ try {
   writeFileSync(join(out, 'a11y.txt'), [...byRule].map(([id, list]) => `${id} (${list[0].impact}): ${list[0].help}\n` + list.map(problem => `  ${problem.target}\n    ${problem.summary}\n    on ${problem.screens.length} screens: ${problem.screens.slice(0, 4).join(', ')}${problem.screens.length > 4 ? ', ...' : ''}`).join('\n')).join('\n\n') + (problems.length ? '\n' : '')
     + (accepted.length ? `\nAccepted:\n${accepted.map(problem => `  ${problem.id} ${problem.target}: ${A11Y_ACCEPTED[`${problem.id} ${problem.target}`]}`).join('\n')}\n` : ''))
   console.log(`${problems.length} accessibility problems${problems.length ? ` (${[...byRule].map(([id, list]) => `${id} ${list.length}`).join(', ')}), listed in a11y.txt` : ''} (plus ${accepted.length} accepted)`)
-  const overlapList = [...overlaps.values()].sort((a, b) => a.control.localeCompare(b.control))
-  writeFileSync(join(out, 'overlaps.txt'), overlapList.map(item => `${item.control}\n  covers ${item.overlap} of "${item.text}" in ${item.where}\n  on ${item.screens.length} screens: ${item.screens.slice(0, 6).join(', ')}${item.screens.length > 6 ? ', ...' : ''}`).join('\n\n') + (overlapList.length ? '\n' : ''))
+  const overlapList = writeOverlaps()
   console.log(`${overlapList.length} places where a button covers text${overlapList.length ? ', listed in overlaps.txt' : ''}`)
   console.log(`${uniqueErrors.length} distinct page and background errors${uniqueErrors.length ? ':\n  ' + uniqueErrors.join('\n  ') : ''} (plus ${expectedCount} expected from the failing member)`)
 } finally {
