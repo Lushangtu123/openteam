@@ -366,6 +366,40 @@
   }
 }
 
+/* In a narrow side panel even that is too wide (under 300px for the bar): the reply switches take a
+   second row under the buttons, and the input box keeps room for both rows. The chat column is the
+   container, as the box's own padding changes with it. */
+:root[data-theme] .workspace {
+  container: workspace / inline-size;
+}
+
+@container workspace (max-width: 351px) {
+  :root[data-theme] .composer:has(.composer-modes:not([hidden])) {
+    padding-bottom: 86px;
+  }
+
+  :root[data-theme] .composer-actions:has(> .composer-modes:not([hidden])) {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  :root[data-theme] .composer-actions > .composer-modes:not([hidden]) {
+    order: 1;
+    flex-basis: 100%;
+    margin-right: 0;
+  }
+
+  /* On their own row the Chinese words fit again (about 200px); the English ones do not. */
+  :root[data-theme]:not([lang="en"]) .composer-modes .composer-chip {
+    width: auto;
+    padding: 0 11px 0 9px;
+  }
+
+  :root[data-theme]:not([lang="en"]) .composer-modes .composer-chip span {
+    display: inline;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root[data-theme] .app-shell > .sidebar,
   :root[data-theme] .app-shell.chat-list-open > .sidebar {
