@@ -85,6 +85,33 @@ const UI_TRANSLATIONS: Record<string, string> = {
   '自动编排': 'Auto plan',
   '模板': 'Templates',
   '画布节点按连线顺序执行；同一个节点内的多位成员会并行工作。': 'Nodes run in the order of their links; the members in one node work in parallel.',
+  '当前群聊暂无成员，无法编排任务。': 'This group has no members, so there is nothing to orchestrate.',
+  '从模板开始': 'Start from a template',
+  '选择后生成草稿，可继续调整。': 'Pick one to get a draft you can keep editing.',
+  '关闭节点设置': 'Close node settings',
+  '节点类型': 'Node type',
+  '节点名称': 'Node name',
+  '任务描述': 'Task description',
+  '给这个节点单独补充任务说明，例如：先澄清目标，只输出优先级和风险。': 'Extra instructions for this node only, for example: clarify the goal first, and give only priorities and risks.',
+  '删除节点': 'Delete node',
+  '审核标准': 'Review criteria',
+  '例如：答案需要覆盖风险、方案和下一步行动。未满足时返回 fail。': 'For example: the answer must cover risks, the plan and next steps. Return fail when it does not.',
+  '最大审核次数': 'Max reviews',
+  '达到上限后': 'When the limit is reached',
+  '审核返回 JSON 预览': 'Review result (JSON) preview',
+  '只修改自动编排生成的成员人设；已有群成员不会在这里改。': 'Only the personas auto plan made are edited here; members already in the group are not changed.',
+  '输入你的编排需求，自动编排会像网页对话一样返回结果。': 'Describe the flow you want; auto plan answers like a chat on the web.',
+  '已执行节点数': 'Node runs',
+  '等待': 'Waiting',
+  '编排运行状态': 'Orchestration status',
+  '收起编排状态': 'Collapse orchestration status',
+  '调整编排状态大小': 'Resize orchestration status',
+  '编排流程示意图': 'Orchestration flow diagram',
+  '重新同步': 'Sync again',
+  '预览图片': 'Preview image',
+  '全': 'A',
+  '你': 'Y',
+  '编': 'O',
   '编排任务': 'Orchestration',
   '加入待选列表': 'Add to the list',
   '临时角色会先进入待选列表，确认后才加入当前群聊。': 'Temporary roles go to the list first and join the group once you confirm.',
@@ -565,6 +592,11 @@ const UI_TRANSLATIONS: Record<string, string> = {
   '在网页上继续': 'Continue on the web',
   '收回执行许可': 'Take back run permission',
   '这个群里都允许执行': 'Runs allowed in this group',
+  '允许执行': 'Allow this run',
+  '这个项目都允许': 'Allow for this project',
+  '这个群里都允许': 'Allow in this group',
+  '拒绝': 'Refuse',
+  '把成员拖到画布生成节点，再从节点端口拖线编排执行关系。': 'Drag members onto the canvas to make nodes, then drag from a node\'s port to link the order they run in.',
   '它在这个群里的任务不再逐个问你，它自己的操作仍会问。可在成员菜单里收回。': 'Its tasks in this group no longer ask you one by one; its own actions still do. Take it back in the member menu.',
   '重新加载': 'Reload',
   '网页 20 秒内没有连上 OpenTeam。常见原因是网站跳转到了登录页、网络不通，或者网站拒绝在这里打开。可以先在新标签页打开网站登录，再点「重新加载」。': 'The page did not connect to OpenTeam within 20 seconds. Usually the site redirected to its login page, the network is down, or the site refuses to open here. Open the site in a new tab to log in, then click Reload.',
@@ -1243,7 +1275,6 @@ function translateUiPattern(source: string): string | undefined {
   if (orchestrationStep) return `Step ${orchestrationStep[1]}`
   const headerSummary = source.match(/^(协作群聊模式|独立专家模式) · (\d+) 位成员 · (\d+) 条消息$/)
   if (headerSummary) return `${translateUi(headerSummary[1], 'en')} · ${headerSummary[2]} members · ${headerSummary[3]} messages`
-  if (source.includes(' · ')) return source.split(' · ').map(part => translateUi(part, 'en')).join(' · ')
   const sendWithConnecting = source.match(/^将发送给：(.+)；正在连接：(.+)$/)
   if (sendWithConnecting) return `Will send to: ${sendWithConnecting[1]}; connecting: ${sendWithConnecting[2]}`
   const compareReplies = source.match(/^对比 (\d+) 个回复$/)
@@ -1296,6 +1327,8 @@ function translateUiPattern(source: string): string | undefined {
   if (discussionTurn) return `Turn ${discussionTurn[1]}/${discussionTurn[2]}: ${discussionTurn[3]} speaks`
   const projectTask = source.match(/^任务 (\S+) · (.+)$/)
   if (projectTask) return `Task ${projectTask[1]} · ${projectTask[2]}`
+  const runApproval = source.match(/^「(.+)」要在 (.+) 里执行这项任务$/)
+  if (runApproval) return `${runApproval[1]} wants to work in ${runApproval[2]}`
   const projectPlan = source.match(/^项目 · 请「(.+)」(拆分任务|检查结果|整理最终交付)$/)
   if (projectPlan) return `Project · ${projectPlan[1]} ${projectPlan[2] === '拆分任务' ? 'plans the tasks' : projectPlan[2] === '检查结果' ? 'checks the results' : 'writes the final deliverable'}`
   const projectTaskTo = source.match(/^项目 · 任务 (\S+)「(.+)」交给「(.+)」(?:（第 (\d+) 次）)?$/)
@@ -1349,6 +1382,8 @@ function translateUiPattern(source: string): string | undefined {
   if (waitForReply) return `Please wait: ${waitForReply[1]} is replying`
   const replying = source.match(/^正在回复：(.+)$/)
   if (replying) return `Replying: ${replying[1]}`
+  // Last, so the rules above for texts with a · in them (discussion turns, project steps) come first.
+  if (source.includes(' · ')) return source.split(' · ').map(part => translateUi(part, 'en')).join(' · ')
   return undefined
 }
 

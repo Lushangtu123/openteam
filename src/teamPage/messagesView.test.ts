@@ -1065,9 +1065,7 @@ describe('team page messages view boundary', () => {
       rolesById: { [role.id]: role },
       messagesById: { [userMessage.id]: userMessage },
     }
-    const messagesEl = document.createElement('section')
-
-    createMessagesView({
+    const renderInto = (messagesEl: HTMLElement) => createMessagesView({
       state: createTeamPageState(),
       getStore: () => store,
       messagesEl,
@@ -1089,9 +1087,54 @@ describe('team page messages view boundary', () => {
       showSuccess: vi.fn(),
       log: { warn: vi.fn() },
     }).renderMessages()
+    // Written as the user would type it in each language.
+    store.settings = { ...store.settings, language: 'zh-CN' }
+    const chinese = document.createElement('section')
+    renderInto(chinese)
+    expect(chinese.querySelector('.message-mention')?.textContent).toBe('@所有人')
+    expect(chinese.querySelector('.message-body')?.textContent).toContain('一起看一下')
 
+    store.settings = { ...store.settings, language: 'en' }
+    const english = document.createElement('section')
+    renderInto(english)
+    expect(english.querySelector('.message-mention')?.textContent).toBe('@all')
+  })
+
+  it('redraws the @all chip when the language changes', () => {
+    const now = Date.now()
+    const chat: GroupChat = { id: 'chat-all', name: 'Team', mode: 'independent', roleIds: [], messageIds: ['msg-all'], nextMessageSeq: 2, status: 'ready', createdAt: now, updatedAt: now }
+    const message: GroupMessage = { id: 'msg-all', chatId: chat.id, seq: 1, type: 'user', content: 'hi', targetRoleIds: [], mentionsAll: true, createdAt: now, status: 'received' }
+    const store: OpenTeamStore = { ...createDefaultStore(), currentChatId: chat.id, chatOrder: [chat.id], chatsById: { [chat.id]: chat }, messagesById: { [message.id]: message } }
+    store.settings = { ...store.settings, language: 'zh-CN' }
+    const messagesEl = document.createElement('section')
+    const view = createMessagesView({
+      state: createTeamPageState(),
+      getStore: () => store,
+      messagesEl,
+      getCurrentChat: () => chat,
+      getCurrentRoles: () => [],
+      getCurrentMessages: () => [message],
+      emptyCard: () => document.createElement('div'),
+      openAddPersonDialog: vi.fn(),
+      messageTitle: () => 'AI',
+      focusRoleFrame: vi.fn(),
+      insertMention: vi.fn(),
+      setReference: vi.fn(),
+      resyncMessageReply: vi.fn(async () => undefined),
+      retryRoleReply: vi.fn(async () => undefined),
+      stopRoleReply: vi.fn(async () => undefined),
+      runCommand: vi.fn(async () => undefined),
+      render: vi.fn(),
+      showError: vi.fn(),
+      showSuccess: vi.fn(),
+      log: { warn: vi.fn() },
+    })
+    view.renderMessages()
     expect(messagesEl.querySelector('.message-mention')?.textContent).toBe('@所有人')
-    expect(messagesEl.querySelector('.message-body')?.textContent).toContain('一起看一下')
+
+    store.settings = { ...store.settings, language: 'en' }
+    view.renderMessages()
+    expect(messagesEl.querySelector('.message-mention')?.textContent).toBe('@all')
   })
 
   it('uses API-specific actions for completed external model replies', () => {

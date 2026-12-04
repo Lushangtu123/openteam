@@ -21,6 +21,19 @@ describe('shared i18n configuration', () => {
     expect(translateUi('已请「工程师」「设计师」互相审阅回答', 'en')).toBe("Asked 工程师, 设计师 to review each other's answers")
   })
 
+  it('uses the rules for texts with a · before translating their parts one by one', () => {
+    expect(translateUi('第 1/4 轮 · 请「架构师」发言', 'en')).toBe('Turn 1/4: 架构师 speaks')
+    expect(translateUi('第 2/4 轮 · 「架构师」请「产品经理」接着说', 'en')).toBe('Turn 2/4: 架构师 asked 产品经理 to speak')
+    expect(translateUi('讨论结束 · 共 4 轮', 'en')).toBe('Discussion finished · 4 turns')
+    expect(translateUi('轮流讨论中 · 第 2/4 轮', 'en')).toBe('Discussion running · turn 2/4')
+    expect(translateUi('项目 · 请「架构师」拆分任务', 'en')).toBe('Project · 架构师 plans the tasks')
+    expect(translateUi('项目 · 任务 t1「列出命令」交给「程序员」', 'en')).toBe('Project · task t1 "列出命令" to 程序员')
+    // Other texts with a · still have each part translated.
+    expect(translateUi('进行中 · 进行中', 'en')).toBe('Active · Active')
+    // The approval a local agent asks for, made before the language was switched.
+    expect(translateUi('「程序员」要在 /tmp/app 里执行这项任务', 'en')).toBe('程序员 wants to work in /tmp/app')
+  })
+
   it('translates the chat buttons whose icons are drawn, not written', () => {
     expect(translateUi('对比 2 个回复', 'en')).toBe('Compare 2 replies')
     expect(translateUi('汇总本轮', 'en')).toBe('Summarize round')

@@ -33,4 +33,15 @@ describe('English for every on-screen text', () => {
     }
     expect(untranslated(texts)).toEqual([])
   })
+
+  it('covers the fixed texts the page code writes straight into the page', () => {
+    const dir = resolve(process.cwd(), 'src/teamPage')
+    const texts: string[] = []
+    for (const file of readdirSync(dir).filter(name => name.endsWith('.ts') && !name.endsWith('.test.ts'))) {
+      const source = readFileSync(resolve(dir, file), 'utf8')
+      texts.push(...[...source.matchAll(/\.(?:textContent|title|placeholder|ariaLabel)\s*=\s*'([^'\\]+)'/g)].map(match => match[1]))
+      texts.push(...[...source.matchAll(/setAttribute\('(?:aria-label|title|placeholder|data-tooltip)',\s*'([^'\\]+)'\)/g)].map(match => match[1]))
+    }
+    expect(untranslated(texts)).toEqual([])
+  })
 })

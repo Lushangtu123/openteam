@@ -11,7 +11,8 @@
 //
 // With --en the screens are opened in the English interface (the groups are still set up in Chinese,
 // which the mock members answer, and the empty screens before that stay Chinese). English labels
-// are longer, so it is the run that finds text that no longer fits.
+// are longer, so it is the run that finds text that no longer fits. It also lists Chinese left in the
+// English interface in chinese.txt, and with --narrow checks each settings tab for it too.
 //
 //   npm run build
 //   npm run visual:snap -- test-artifacts/visual/before
@@ -29,6 +30,7 @@ import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createControlDaemon } from '../../packages/openteamcli/openteam-daemon.mjs'
 import { findCoveredText } from './overlaps.mjs'
+import { findLeftoverChinese } from './leftoverChinese.mjs'
 
 const args = process.argv.slice(2)
 const narrow = args.includes('--narrow')
@@ -56,6 +58,30 @@ function findChromeForTesting() {
   }
   throw new Error('Chrome for Testing not found: run npx playwright install chromium, or set OPENTEAM_CHROME.')
 }
+// Where the test groups' own Chinese is drawn (messages and their previews, notes, the goal and tasks
+// of the project, what the mock members asked for in the team card, the task an approval shows):
+// not interface text. The language switch names Chinese in Chinese on purpose.
+const USER_CONTENT = [
+  '#language-zh',
+  'textarea',
+  'input',
+  '[contenteditable="true"]',
+  '.ProseMirror',
+  '.notes-editor',
+  '.message-body',
+  '.message-name-text',
+  '.message-mention',
+  '.reference-box',
+  '.message-search-results',
+  '.reply-compare-question',
+  '.reply-compare-columns',
+  '.summary-line',
+  '.project-board-goal',
+  '.project-task-title',
+  '.team-card-task',
+  '.team-card-details dd',
+  '.approval-card-detail pre',
+].join(', ')
 // Problems looked at and left as they are, with why; listed apart so new ones stand out.
 const A11Y_ACCEPTED = {
   'scrollable-region-focusable #message-search-results': 'a combobox: the search box moves through the results with the arrow keys (aria-activedescendant) and scrolls the active one into view',
@@ -221,6 +247,25 @@ try {
       overlaps.set(key, found)
     }
     return added
+  }
+  // Chinese left in the English interface, each text once, with the screens it was seen on.
+  const leftovers = new Map()
+  const checkChinese = async screen => {
+    if (!english) return
+    const names = await store(`s => [...Object.values(s.chatsById).map(c => c.name), ...Object.values(s.rolesById).map(r => r.name)]`)
+    const raw = await evaluate(`JSON.stringify((${findLeftoverChinese.toString()})(${JSON.stringify(USER_CONTENT)}, ${JSON.stringify(Array.isArray(names) ? names : [])}))`)
+    if (typeof raw !== 'string' || raw.startsWith('EXCEPTION')) { pageErrors.push(`Chinese check on ${screen}: ${raw}`); return }
+    for (const item of JSON.parse(raw)) {
+      const key = `${item.kind} ${item.where} ${item.text}`
+      const found = leftovers.get(key) ?? { ...item, screens: [] }
+      found.screens.push(screen)
+      leftovers.set(key, found)
+    }
+  }
+  const writeChinese = () => {
+    const list = [...leftovers.values()].sort((a, b) => a.where.localeCompare(b.where) || a.text.localeCompare(b.text))
+    if (english) writeFileSync(join(out, 'chinese.txt'), list.map(item => `${item.kind === 'text' ? '' : `${item.kind} of `}${item.where}: "${item.text}"\n  on ${item.screens.length} screens: ${item.screens.slice(0, 4).join(', ')}${item.screens.length > 4 ? ', ...' : ''}`).join('\n') + (list.length ? '\n' : ''))
+    return list
   }
   // Written after each pass too, so a run that stops later keeps what it found.
   const writeOverlaps = () => {
@@ -410,6 +455,7 @@ try {
       await shot(`${screen}-${name}-${style}`)
       await audit(`${screen}-${name}-${style}`)
       await checkOverlaps(`${screen}-${name}-${style}`)
+      await checkChinese(`${screen}-${name}-${style}`)
       await closeAll()
       await sendMouseAway()
       if (screen in { 'reply-error': 1, 'cross-review': 1, discussion: 1, 'project-board': 1, 'team-card': 1, approval: 1 }) await backToMain()
@@ -424,12 +470,14 @@ try {
       await shot(`chat-${width}-${name}-${style}`)
       await audit(`chat-${width}-${name}-${style}`)
       await checkOverlaps(`chat-${width}-${name}-${style}`)
+      await checkChinese(`chat-${width}-${name}-${style}`)
       if (width <= 720) { await click('#open-chat-list'); await sleep(350); await shot(`chat-list-${width}-${name}-${style}`); await audit(`chat-list-${width}-${name}-${style}`); await checkOverlaps(`chat-list-${width}-${name}-${style}`); await closeAll() }
       if (width === 390) { await openMemberProfile(); await sleep(350); await shot(`member-profile-${width}-${name}-${style}`); await audit(`member-profile-${width}-${name}-${style}`); await checkOverlaps(`member-profile-${width}-${name}-${style}`); await closeAll(); await sleep(250); await evaluate('location.reload()'); await sleep(1600) }
     }
     await size(1440, 900)
   }
   writeOverlaps()
+  writeChinese()
   if (narrow) {
     // Every screen again where space is short, and the settings tabs the screenshots do not open.
     mkdirSync(join(out, 'overlaps'), { recursive: true })
@@ -446,6 +494,7 @@ try {
           await sleep(450)
           const name = `${screen}-${width}-light-${style}`
           if (await checkOverlaps(name)) await shot(`overlaps/${name}`)
+          if (screen.startsWith('settings-')) await checkChinese(name)
           await closeAll()
           await sendMouseAway()
           if (screen in { 'reply-error': 1, 'cross-review': 1, discussion: 1, 'project-board': 1, 'team-card': 1, approval: 1 }) await backToMain()
@@ -477,6 +526,8 @@ try {
   console.log(`${problems.length} accessibility problems${problems.length ? ` (${[...byRule].map(([id, list]) => `${id} ${list.length}`).join(', ')}), listed in a11y.txt` : ''} (plus ${accepted.length} accepted)`)
   const overlapList = writeOverlaps()
   console.log(`${overlapList.length} places where a button covers text${overlapList.length ? ', listed in overlaps.txt' : ''}`)
+  const chineseList = writeChinese()
+  if (english) console.log(`${chineseList.length} Chinese texts left in the English interface${chineseList.length ? ', listed in chinese.txt' : ''}`)
   console.log(`${uniqueErrors.length} distinct page and background errors${uniqueErrors.length ? ':\n  ' + uniqueErrors.join('\n  ') : ''} (plus ${expectedCount} expected from the failing member)`)
 } finally {
   chrome.kill()

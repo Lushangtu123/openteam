@@ -1091,6 +1091,8 @@ export function createMessagesView(deps: MessagesViewDependencies): MessagesView
       roleAvatar: roleAvatarSignature(roleForMessage(message)),
       content: message.content,
       contentFormat: message.contentFormat,
+      // The @all chip is written in the language of the page.
+      allMention: message.mentionsAll ? normalizeLanguage(deps.getStore().settings.language) : undefined,
       // File text can be large; its id, name and size identify it well enough.
       attachments: message.attachments?.map(attachment => attachment.type === 'file' ? { id: attachment.id, type: attachment.type, fileName: attachment.fileName, size: attachment.size } : attachment),
       createdAt: message.createdAt,
@@ -1160,7 +1162,8 @@ export function createMessagesView(deps: MessagesViewDependencies): MessagesView
     if (message.mentionsAll) {
       const mention = document.createElement('span')
       mention.className = 'message-mention'
-      mention.textContent = '@所有人'
+      // As the user would type it in this language.
+      mention.textContent = normalizeLanguage(store.settings.language) === 'en' ? '@all' : '@所有人'
       mentions.append(mention)
     }
     for (const role of roles) {

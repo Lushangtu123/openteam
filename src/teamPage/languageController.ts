@@ -79,7 +79,9 @@ export function createLanguageSettingsController(deps: LanguageSettingsControlle
 // The pass runs on every render, and a long chat holds a hundred thousand nodes, so it does not walk
 // the whole page each time. While the page has only ever been in Chinese there is nothing to do: all
 // text is still its source. Once it has been translated, a MutationObserver lists what changed since
-// the last pass and only that is translated; a change of language walks the page once.
+// the last pass and only that is translated; a change of language walks the page once. The observer
+// also translates what changes between renders (a window that sets its button labels when it opens),
+// before the browser draws it, so no Chinese shows in the English interface.
 interface LanguagePassState {
   translatedAway: boolean
   language?: TeamLanguage
@@ -112,8 +114,14 @@ export function applyTeamLanguage(language: TeamLanguage, root: ParentNode = doc
     translateTree(root.body, normalized, doc)
     state.language = normalized
     if (!state.observer && typeof MutationObserver !== 'undefined') {
-      state.observer = new MutationObserver(() => undefined)
-      state.observer.observe(doc.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: TRANSLATED_ATTRIBUTES })
+      const passState = state
+      passState.observer = new MutationObserver(records => {
+        if (!passState.language || passState.language === 'zh-CN') return
+        translateChanges(records, passState.language, doc)
+        // What this wrote is not a change to translate again.
+        passState.observer?.takeRecords()
+      })
+      passState.observer.observe(doc.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: TRANSLATED_ATTRIBUTES })
     }
   } else {
     translateChanges(state.observer.takeRecords(), normalized, doc)

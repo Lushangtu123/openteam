@@ -99,6 +99,33 @@ describe('team page language controller', () => {
     expect([doc.querySelector('#a')?.textContent, doc.querySelector('#a')?.getAttribute('aria-label'), doc.querySelector('#b')?.textContent, added.textContent]).toEqual(['设置', '发送', '停止', '停止'])
   })
 
+  it('translates text the page sets between renders, before it is drawn, and leaves message bodies alone', async () => {
+    const doc = document.implementation.createHTMLDocument('')
+    doc.body.innerHTML = '<button id="template">模板</button><div class="message-body"><p id="said">设置</p></div>'
+    applyTeamLanguage('en', doc)
+    const button = doc.querySelector('#template')!
+    expect(button.textContent).toBe('Templates')
+
+    // A window that writes its labels when it opens, with no render after.
+    button.textContent = '模板'
+    button.setAttribute('aria-label', '停止')
+    const added = doc.createElement('span')
+    added.textContent = '发送'
+    doc.body.append(added)
+    doc.querySelector('#said')!.textContent = '停止'
+    await Promise.resolve()
+
+    expect([button.textContent, button.getAttribute('aria-label'), added.textContent]).toEqual(['Templates', 'Stop', 'Send'])
+    expect(doc.querySelector('#said')?.textContent).toBe('停止')
+
+    // Back in Chinese, the page's own writes stay as written.
+    applyTeamLanguage('zh-CN', doc)
+    expect(button.textContent).toBe('模板')
+    added.textContent = '停止'
+    await Promise.resolve()
+    expect(added.textContent).toBe('停止')
+  })
+
   it('persists language changes from the settings switch', () => {
     document.body.innerHTML = `
       <button id="language-en" aria-pressed="false">English</button>
