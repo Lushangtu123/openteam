@@ -71,10 +71,10 @@ interface Harness {
     runOrchestrationEl: HTMLButtonElement
   }
   store: OpenTeamStore
-  sendRuntimeMessage: Mock<[string, Record<string, unknown>?], Promise<{ ok?: boolean; store?: OpenTeamStore; flow?: OrchestrationFlow; roles?: GroupRole[]; createdRoleIds?: string[]; reusedRoleIds?: string[] }>>
-  runCommand: Mock<[string, Record<string, unknown>?], Promise<void>>
-  reconnectRolesForSend: Mock<[GroupChat, GroupRole[]], Promise<void>>
-  openExternalModels: Mock<[], void>
+  sendRuntimeMessage: Mock<(type: string, payload?: Record<string, unknown>) => Promise<{ ok?: boolean; store?: OpenTeamStore; flow?: OrchestrationFlow; roles?: GroupRole[]; createdRoleIds?: string[]; reusedRoleIds?: string[] }>>
+  runCommand: Mock<(type: string, payload?: Record<string, unknown>) => Promise<void>>
+  reconnectRolesForSend: Mock<(chat: GroupChat, roles: GroupRole[]) => Promise<void>>
+  openExternalModels: Mock<() => void>
   errors: string[]
   successes: string[]
 }
@@ -148,16 +148,16 @@ function createHarness(): Harness {
       runOrchestrationEl: document.querySelector('#run-orchestration') as HTMLButtonElement,
     },
     store,
-    sendRuntimeMessage: vi.fn<[string, Record<string, unknown>?], Promise<{ ok?: boolean; store?: OpenTeamStore; flow?: OrchestrationFlow; roles?: GroupRole[]; createdRoleIds?: string[]; reusedRoleIds?: string[] }>>(async () => ({ ok: true })),
-    runCommand: vi.fn<[string, Record<string, unknown>?], Promise<void>>(async () => undefined),
-    reconnectRolesForSend: vi.fn<[GroupChat, GroupRole[]], Promise<void>>(async () => undefined),
+    sendRuntimeMessage: vi.fn<(type: string, payload?: Record<string, unknown>) => Promise<{ ok?: boolean; store?: OpenTeamStore; flow?: OrchestrationFlow; roles?: GroupRole[]; createdRoleIds?: string[]; reusedRoleIds?: string[] }>>(async () => ({ ok: true })),
+    runCommand: vi.fn<(type: string, payload?: Record<string, unknown>) => Promise<void>>(async () => undefined),
+    reconnectRolesForSend: vi.fn<(chat: GroupChat, roles: GroupRole[]) => Promise<void>>(async () => undefined),
     openExternalModels: vi.fn(),
     errors: [],
     successes: [],
   }
 }
 
-function createView(harness: Harness): ReturnType<typeof createOrchestrationModalView> {
+function createView(harness: Harness, loadX6 = async () => ({ Graph: MockGraph })): ReturnType<typeof createOrchestrationModalView> {
   return createOrchestrationModalView({
     ...harness.refs,
     getStore: () => harness.store,
@@ -172,7 +172,7 @@ function createView(harness: Harness): ReturnType<typeof createOrchestrationModa
     openExternalModels: harness.openExternalModels,
     showError: message => harness.errors.push(message),
     showSuccess: message => harness.successes.push(message),
-    loadX6: async () => ({ Graph: MockGraph }),
+    loadX6,
   })
 }
 
@@ -208,6 +208,41 @@ describe('orchestration modal view', () => {
     const runPayload = harness.runCommand.mock.calls.find(call => call[0] === 'GROUP_ORCHESTRATION_RUN')?.[1] as { flow?: OrchestrationFlow }
     expect(runPayload.flow?.stages.map(stage => stage.roleIds)).toEqual([['role-1'], ['role-2']])
     expect(runPayload.flow?.graph?.edges).toEqual([])
+  })
+
+  it('draws a template applied while the graph library is still loading, and ignores a canvas closed before it loaded', async () => {
+    const harness = createHarness()
+    const nextStore = structuredClone(harness.store)
+    const createdRoles: GroupRole[] = [
+      { id: 'role-writer', chatId: 'chat-1', name: '执行者', createdBy: 'orchestration-template', chatSite: 'deepseek', status: 'pending', contextCursor: 0, createdAt: 2, updatedAt: 2 },
+      { id: 'role-reviewer', chatId: 'chat-1', name: '审核员', createdBy: 'orchestration-template', chatSite: 'deepseek', status: 'pending', contextCursor: 0, createdAt: 2, updatedAt: 2 },
+    ]
+    nextStore.chatsById['chat-1'].roleIds.push(...createdRoles.map(role => role.id))
+    for (const role of createdRoles) nextStore.rolesById[role.id] = role
+    harness.sendRuntimeMessage.mockResolvedValue({ ok: true, store: nextStore, roles: createdRoles })
+    const loads: Array<() => void> = []
+    const view = createView(harness, () => new Promise(resolve => loads.push(() => resolve({ Graph: MockGraph }))))
+    view.registerOrchestrationEvents()
+
+    harness.refs.openOrchestrationEl.click()
+    harness.refs.openOrchestrationTemplateEl.click()
+    harness.refs.orchestrationTemplateContentEl.querySelector<HTMLButtonElement>('[data-template-id="review-loop"]')?.click()
+    await flushAsync()
+    expect(harness.successes[harness.successes.length - 1]).toContain('循环审核')
+    loads[0]()
+    await flushAsync()
+
+    expect(MockGraph.instances).toHaveLength(1)
+    expect(MockGraph.latest().nodes).toHaveLength(3)
+
+    harness.refs.closeOrchestrationEl.click()
+    harness.refs.openOrchestrationEl.click()
+    harness.refs.closeOrchestrationEl.click()
+    loads[1]()
+    await flushAsync()
+
+    expect(MockGraph.instances).toHaveLength(1)
+    expect(harness.errors).toEqual([])
   })
 
   it('opens orchestration setup without redirecting to external model setup', () => {

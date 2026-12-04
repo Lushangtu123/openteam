@@ -31,7 +31,7 @@ async function setup(options: Options = {}) {
     return { ...actual, mutateStore: async (mutator: (store: OpenTeamStore) => unknown) => ({ store, result: await mutator(store) }) }
   })
   const routed: RuntimeMessage[] = []
-  const route = vi.fn<[RuntimeMessage], Promise<unknown>>()
+  const route = vi.fn<(message: RuntimeMessage) => Promise<unknown>>()
   const broadcastStoreUpdated = vi.fn()
   let clock = new Date(2026, 10, 17, 9, 5).getTime()
   let looks = 0

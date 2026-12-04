@@ -39,6 +39,14 @@ export function assertCompliantReleaseScript(fileName: string, source: string): 
   }
 }
 
+// zod (under the AI SDK) asks once whether `new Function` works, to compile faster parsers. The
+// extension's content security policy forbids it, so the answer here is always no; answering no
+// without trying also keeps dynamic code out of the release scripts (esbuild 0.28 folds zod's
+// `const F = Function; new F("")` into a plain `new Function("")`).
+export function withoutZodEvalProbe(source: string): string {
+  return source.replace(/try\s*\{\s*const F = Function;\s*new F\(""\);\s*return true;\s*\}\s*catch\s*\(_\)\s*\{\s*return false;\s*\}/, 'return false;')
+}
+
 export function collectJavaScriptFiles(directory: string): string[] {
   const files: string[] = []
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -62,6 +70,13 @@ export default defineConfig(({ mode }) => ({
       transform(source, id) {
         if (!id.endsWith('/lodash-es/_root.js')) return undefined
         return source.replace("Function('return this')()", 'globalThis')
+      },
+    },
+    {
+      name: 'zod-without-eval-probe',
+      transform(source, id) {
+        if (!id.endsWith('/zod/v4/core/util.js')) return undefined
+        return withoutZodEvalProbe(source)
       },
     },
     {

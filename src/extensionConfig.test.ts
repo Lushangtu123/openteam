@@ -9,6 +9,7 @@ import {
   createEsbuildScriptHardeningOptions,
   createViteBuildHardeningOptions,
   hasTopLevelStaticImport,
+  withoutZodEvalProbe,
 } from '../vite.config'
 import { CHAT_SITE_INFO, CHAT_SITES } from './group/chatSites'
 import { WEBSOCKET_COOKIE_SITES } from './background/websocketCookies'
@@ -227,6 +228,14 @@ describe('extension security configuration', () => {
     expect(() => assertCompliantReleaseScript('team.js', 'console.log("ok");\n//# sourceMappingURL=team.js.map')).toThrow(/source map/)
     expect(() => assertCompliantReleaseScript('team.js', 'eval("alert(1)")')).toThrow(/dynamic code execution/)
     expect(() => assertCompliantReleaseScript('team.js', 'new Function("return 1")')).toThrow(/dynamic code execution/)
+  })
+
+  it('answers zod\'s eval probe with no instead of trying new Function', () => {
+    const zodUtil = readFileSync(resolve(__dirname, '../node_modules/zod/v4/core/util.js'), 'utf8')
+    const rewritten = withoutZodEvalProbe(zodUtil)
+    expect(zodUtil).toContain('new F("")')
+    expect(rewritten).not.toContain('new F("")')
+    expect(rewritten).toMatch(/export const allowsEval = [^]*?return false;\s*\}\);/)
   })
 
   it('collects nested release JavaScript chunks for compliance scanning', () => {

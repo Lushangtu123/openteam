@@ -150,8 +150,14 @@ export function createOrchestrationModalView(deps: OrchestrationModalDependencie
       },
       loadX6: deps.loadX6,
     })
-    canvas.mount(draft.stages, draft.selectedStageId, draft.graphEdges).then(() => {
+    const mounting = canvas
+    mounting.mount(draft.stages, draft.selectedStageId, draft.graphEdges).then(() => {
+      // Closed (or opened again) while the graph library loaded: that canvas is gone.
+      if (canvas !== mounting) return
       mounted = true
+      // The draft can change before the graph is up (a generated flow arriving first), and render()
+      // skipped the canvas until now: draw what the draft is now.
+      mounting.render(draft.stages, draft.selectedStageId, draft.graphEdges)
     }).catch(error => deps.showError(error instanceof Error ? error.message : String(error)))
   }
 
