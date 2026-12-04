@@ -13,4 +13,6 @@ skills-lock.json
 *.log
 .DS_Store
 .idea/
-test-artifacts/
+# test-artifacts can be a link to test-artifacts.nosync, which iCloud does not sync.
+test-artifacts
+test-artifacts.nosync/

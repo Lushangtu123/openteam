@@ -112,5 +112,10 @@ export default defineConfig(({ mode }) => ({
   test: {
     // Other checkouts of this repository kept inside it: their tests are not this checkout's.
     exclude: [...configDefaults.exclude, '**/.worktrees/**', '**/.claude/**'],
+    // A test that waits on real time (polling a page, a child process) takes about a second, and
+    // many times that on a machine busy with something else (seen during a release while iCloud
+    // synced screenshots): five seconds failed tests that were fine. A test that hangs still fails.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   }
 }))

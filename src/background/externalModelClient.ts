@@ -73,10 +73,15 @@ export interface ExternalModelClientOptions {
   timeoutMs?: number
   // How long a busy main model (HTTP 503) is given before it is asked once more, ahead of its backup.
   busyRetryDelayMs?: number
+  // The wait before a failed request (429, 5xx, network) is tried again: this, doubled each try,
+  // after the first failure twice this. Tests make it short.
+  retryBaseDelayMs?: number
 }
 
 // A server's "busy, try again later" (Gemini's 503 high demand) usually passes within seconds.
 const DEFAULT_BUSY_RETRY_DELAY_MS = 2_500
+// Retries wait 1 s, then 2 s.
+const DEFAULT_RETRY_BASE_DELAY_MS = 500
 // How often a one-shot request (complete) asks each model.
 const ONE_SHOT_TRIES = 3
 
@@ -88,6 +93,7 @@ export function createExternalModelClient(fetchImpl: typeof fetch = fetch, optio
   let lastResponseMetadata: Record<string, unknown> = {}
   const timeoutMs = options.timeoutMs ?? DEFAULT_EXTERNAL_MODEL_TIMEOUT_MS
   const busyRetryDelayMs = options.busyRetryDelayMs ?? DEFAULT_BUSY_RETRY_DELAY_MS
+  const retryBaseDelayMs = options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS
 
   const wrappedFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const response = await fetchImpl(input, init)
@@ -102,7 +108,7 @@ export function createExternalModelClient(fetchImpl: typeof fetch = fetch, optio
 
   return {
     stream(input) {
-      return streamWithFallback(input, wrappedFetch, timeoutMs, busyRetryDelayMs)
+      return streamWithFallback(input, wrappedFetch, { timeoutMs, busyRetryDelayMs, retryBaseDelayMs })
     },
     // A one-shot request (picking members, writing a persona, a summary): each model is tried a few
     // times, and the backup answers when the main model is still busy, limited or too slow, as it does
@@ -114,7 +120,7 @@ export function createExternalModelClient(fetchImpl: typeof fetch = fetch, optio
         answeredBy = name
         input.onFallback?.(name, reason)
       }
-      for await (const chunk of streamWithFallback({ ...input, onFallback }, wrappedFetch, timeoutMs, busyRetryDelayMs, ONE_SHOT_TRIES)) content += chunk
+      for await (const chunk of streamWithFallback({ ...input, onFallback }, wrappedFetch, { timeoutMs, busyRetryDelayMs, retryBaseDelayMs }, ONE_SHOT_TRIES)) content += chunk
       if (!content.trim()) {
         const normalizedUrl = normalizeBaseUrl(input.model.baseUrl, input.model.format)
         throw new ExternalModelError(
@@ -132,7 +138,13 @@ export function createExternalModelClient(fetchImpl: typeof fetch = fetch, optio
 // triesEach: how often each model is asked before giving up on it. A group reply asks once (OpenTeam's
 // reply loop retries it, showing the retries); a busy main model is then asked once more after a
 // short wait. A one-shot request asks each model a few times itself.
-async function* streamWithFallback(input: ExternalModelCompletionInput, fetchImpl: typeof fetch, timeoutMs: number, busyRetryDelayMs: number, triesEach = 1): AsyncIterable<string> {
+interface RequestTiming {
+  timeoutMs: number
+  busyRetryDelayMs: number
+  retryBaseDelayMs: number
+}
+
+async function* streamWithFallback(input: ExternalModelCompletionInput, fetchImpl: typeof fetch, timing: RequestTiming, triesEach = 1): AsyncIterable<string> {
   const fallback = input.model.fallbackModelName?.trim()
   const hasBackup = Boolean(fallback) && fallback !== input.model.modelName
   let sawText = false
@@ -140,7 +152,7 @@ async function* streamWithFallback(input: ExternalModelCompletionInput, fetchImp
   while (true) {
     tries += 1
     try {
-      for await (const chunk of streamExternalModelWithTimeout(input, fetchImpl, timeoutMs, triesEach)) {
+      for await (const chunk of streamExternalModelWithTimeout(input, fetchImpl, timing, triesEach)) {
         sawText = true
         yield chunk
       }
@@ -148,7 +160,7 @@ async function* streamWithFallback(input: ExternalModelCompletionInput, fetchImp
     } catch (error) {
       if (sawText || !hasBackup || input.abortSignal?.aborted || !isWorthAnotherModel(error)) throw error
       if (tries === 1 && triesEach === 1 && isBusy(error)) {
-        await waitUnlessAborted(busyRetryDelayMs, input.abortSignal)
+        await waitUnlessAborted(timing.busyRetryDelayMs, input.abortSignal)
         if (input.abortSignal?.aborted) throw error
         continue
       }
@@ -159,7 +171,7 @@ async function* streamWithFallback(input: ExternalModelCompletionInput, fetchImp
 
   async function* answerWithBackup(error: unknown): AsyncIterable<string> {
     input.onFallback?.(fallback!, (error as Error).message?.trim().slice(0, 200) || undefined)
-    yield* streamExternalModelWithTimeout({ ...input, model: { ...input.model, modelName: fallback! } }, fetchImpl, timeoutMs, triesEach)
+    yield* streamExternalModelWithTimeout({ ...input, model: { ...input.model, modelName: fallback! } }, fetchImpl, timing, triesEach)
   }
 }
 
@@ -187,10 +199,10 @@ function isWorthAnotherModel(error: unknown): boolean {
   return status === 408 || status === 429 || (status !== undefined && status >= 500)
 }
 
-async function* streamExternalModelWithTimeout(input: ExternalModelCompletionInput, fetchImpl: typeof fetch, timeoutMs: number, tries = 1): AsyncIterable<string> {
-  const timeout = createTimedAbortSignal(input.abortSignal, timeoutMs)
+async function* streamExternalModelWithTimeout(input: ExternalModelCompletionInput, fetchImpl: typeof fetch, timing: RequestTiming, tries = 1): AsyncIterable<string> {
+  const timeout = createTimedAbortSignal(input.abortSignal, timing.timeoutMs)
   try {
-    for await (const chunk of streamExternalModel({ ...input, abortSignal: timeout.signal, ...pausingWhileReading(input, timeout) }, fetchImpl, tries)) {
+    for await (const chunk of streamExternalModel({ ...input, abortSignal: timeout.signal, ...pausingWhileReading(input, timeout) }, fetchImpl, tries, timing.retryBaseDelayMs)) {
       timeout.touch()
       yield chunk
     }
@@ -264,7 +276,7 @@ function createTimedAbortSignal(parentSignal: AbortSignal | undefined, timeoutMs
 
 // `attempts`: tries for 429, 5xx and network errors. One layer of retries only: the AI library's own
 // (maxRetries) is off, or every attempt here would be three requests.
-async function* streamExternalModel(input: ExternalModelCompletionInput, fetchImpl: typeof fetch, attempts = 3): AsyncIterable<string> {
+async function* streamExternalModel(input: ExternalModelCompletionInput, fetchImpl: typeof fetch, attempts = 3, retryBaseDelayMs = DEFAULT_RETRY_BASE_DELAY_MS): AsyncIterable<string> {
   const maxRetries = attempts
   let attempt = 0
   // Set once the provider refused the read_web_page tool: asked again without it.
@@ -347,7 +359,7 @@ async function* streamExternalModel(input: ExternalModelCompletionInput, fetchIm
         throw new ExternalModelError(message, status, error.code)
       }
 
-      const delay = Math.pow(2, attempt) * 500
+      const delay = Math.pow(2, attempt) * retryBaseDelayMs
       await new Promise(resolve => setTimeout(resolve, delay))
     }
   }

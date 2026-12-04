@@ -200,7 +200,7 @@ describe('a backup model', () => {
       const name = await modelAsked(init)
       asked.push(name)
       return name === 'main' ? busy() : answer('from backup')
-    }, { busyRetryDelayMs: 1 })
+    }, { busyRetryDelayMs: 1, retryBaseDelayMs: 1 })
     const used: Array<[string, string | undefined]> = []
     let text = ''
     for await (const part of client.stream!({ model: { ...model, modelName: 'main', fallbackModelName: 'lite' }, prompt: 'Hi', onFallback: (name, reason) => used.push([name, reason]) })) text += part
@@ -264,17 +264,17 @@ describe('a backup model', () => {
       const name = await modelAsked(init)
       asked.push(name)
       return name === 'main' ? busy() : answer('from backup')
-    }, { busyRetryDelayMs: 1 })
+    }, { busyRetryDelayMs: 1, retryBaseDelayMs: 1 })
     const result = await client.complete({ model: { ...model, modelName: 'main', fallbackModelName: 'lite' }, prompt: 'Hi' })
     expect(result).toEqual({ content: 'from backup', answeredBy: 'lite' })
     expect(asked).toEqual(['main', 'main', 'main', 'lite'])
 
     // Without a backup it fails as before, with the server's words.
-    const alone = createExternalModelClient(async () => busy(), { busyRetryDelayMs: 1 })
+    const alone = createExternalModelClient(async () => busy(), { busyRetryDelayMs: 1, retryBaseDelayMs: 1 })
     const failure = await alone.complete({ model: { ...model, modelName: 'main' }, prompt: 'Hi' }).catch(error => error)
     expect(failure.status).toBe(503)
     expect(failure.message).toBe('HTTP 503：This model is currently experiencing high demand.')
-  }, 15_000)
+  })
 
   it('is not asked when the main model refuses the request itself, or has no backup', async () => {
     const asked: string[] = []
@@ -293,7 +293,7 @@ describe('a backup model', () => {
   it("gives the backup's own failure when it fails too", async () => {
     const client = createExternalModelClient(async (_url, init) => (await modelAsked(init)) === 'main'
       ? busy()
-      : new Response(JSON.stringify({ error: { message: 'lite is down' } }), { status: 500, headers: { 'content-type': 'application/json' } }))
+      : new Response(JSON.stringify({ error: { message: 'lite is down' } }), { status: 500, headers: { 'content-type': 'application/json' } }), { busyRetryDelayMs: 1, retryBaseDelayMs: 1 })
     const failure = await (async () => { for await (const part of client.stream!({ model: { ...model, modelName: 'main', fallbackModelName: 'lite' }, prompt: 'Hi' })) void part })().catch(error => error)
     expect(failure.message).toContain('lite is down')
   })
@@ -308,13 +308,13 @@ describe('a server that cannot be reached', () => {
       tries += 1
       if (tries === 1) throw new TypeError('Failed to fetch')
       return answer('ok')
-    })
+    }, { retryBaseDelayMs: 1 })
     expect((await flaky.complete({ model, prompt: 'Hi' })).content).toBe('ok')
     expect(tries).toBe(2)
 
-    const down = createExternalModelClient(async () => { throw new TypeError('Failed to fetch') })
+    const down = createExternalModelClient(async () => { throw new TypeError('Failed to fetch') }, { retryBaseDelayMs: 1 })
     const failure = await down.complete({ model, prompt: 'Hi' }).catch(error => error)
     expect(failure).toBeInstanceOf(ExternalModelError)
     expect(failure.message).toBe('连不上 api.example.test：网络断了，或被代理、防火墙拦下了（浏览器只说 Failed to fetch）')
-  }, 15_000)
+  })
 })

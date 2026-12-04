@@ -136,12 +136,37 @@ describe('ExternalModelClient Stability Baseline', () => {
       return createMockStreamResult(['Success after retry'])
     })
 
-    const client = createExternalModelClient(mockFetch)
+    const client = createExternalModelClient(mockFetch, { retryBaseDelayMs: 1 })
     const result = await client.complete({ model: mockConfig, prompt: 'Hi' })
 
     expect(callCount).toBe(2)
     expect(result.content).toBe('Success after retry')
-  }, 10000)
+  })
+
+  it('waits 1 s before the second try and 2 s before the third', async () => {
+    vi.useFakeTimers()
+    try {
+      const triedAt: number[] = []
+      vi.mocked(streamText).mockImplementation(() => {
+        triedAt.push(Date.now())
+        const error: any = new Error('Internal Server Error')
+        error.status = 500
+        throw error
+      })
+      const done = createExternalModelClient(mockFetch).complete({ model: mockConfig, prompt: 'Hi' }).catch(error => error)
+      await vi.advanceTimersByTimeAsync(999)
+      expect(triedAt).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(triedAt).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(triedAt).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(triedAt).toHaveLength(3)
+      expect(await done).toBeInstanceOf(ExternalModelError)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it('should fail after max retries on persistent 500 error', async () => {
     let callCount = 0
@@ -152,13 +177,13 @@ describe('ExternalModelClient Stability Baseline', () => {
       throw error
     })
 
-    const client = createExternalModelClient(mockFetch)
+    const client = createExternalModelClient(mockFetch, { retryBaseDelayMs: 1 })
 
     await expect(client.complete({ model: mockConfig, prompt: 'Hi' }))
       .rejects.toThrow(ExternalModelError)
 
     expect(callCount).toBe(3)
-  }, 10000)
+  })
 
   it('retries the status the AI library reports as statusCode, with its own retries off', async () => {
     let callCount = 0
@@ -172,13 +197,13 @@ describe('ExternalModelClient Stability Baseline', () => {
       return createMockStreamResult(['ok'])
     })
 
-    const client = createExternalModelClient(mockFetch)
+    const client = createExternalModelClient(mockFetch, { retryBaseDelayMs: 1 })
     const result = await client.complete({ model: mockConfig, prompt: 'Hi' })
 
     expect(callCount).toBe(3)
     expect(result.content).toBe('ok')
     expect(vi.mocked(streamText).mock.calls[0][0]).toMatchObject({ maxRetries: 0 })
-  }, 10000)
+  })
 
   it('reports an error the stream ends with, instead of an empty reply', async () => {
     vi.mocked(streamText).mockImplementation((options: any) => {
