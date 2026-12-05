@@ -34,4 +34,4 @@ PRs should include a clear summary, test results, linked issues when relevant, a
 
 ## Security & Configuration Tips
 
-Review `public/manifest.json` and `public/openteam-frame-rules.json` carefully when changing permissions or frame behavior. Do not commit local browser data, generated `test-artifacts/`, or secrets. On a Mac whose Documents folder syncs to iCloud, keep `test-artifacts` a link to `test-artifacts.nosync` (iCloud skips `.nosync` names): screenshot runs add tens of megabytes each, and the syncing slows tests enough to fail them.
+Review `public/manifest.json` and `public/openteam-frame-rules.json` carefully when changing permissions or frame behavior. Do not commit local browser data, generated `test-artifacts/`, or secrets. On a Mac whose Documents folder syncs to iCloud, keep `test-artifacts` a link to `test-artifacts.nosync` and `dist` a link to `dist.nosync` (iCloud skips `.nosync` names): screenshot runs add tens of megabytes each, and the syncing slows tests enough to fail them; in `dist`, iCloud's conflict copies (`_metadata 2`) stop Chrome loading the extension.

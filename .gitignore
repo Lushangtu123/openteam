@@ -1,5 +1,7 @@
 node_modules
+# dist can be a link to dist.nosync, which iCloud does not sync.
 dist
+dist.nosync/
 .npm-cache/
 .conda-pkgs/
 .conda-openteam/
